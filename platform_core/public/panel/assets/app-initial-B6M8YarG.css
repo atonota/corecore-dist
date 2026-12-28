@@ -1,0 +1,1 @@
+:root{--east-asian-emphasis:filled dot;--ruby-reading-size:var(--font-min)}:is(:lang(ja),:lang(zh),:lang(ko)){line-break:strict}:is(em,i,cite,dfn,var,address):is(:lang(ja),:lang(zh),:lang(ko)){text-emphasis:var(--east-asian-emphasis);font-style:normal}ruby>rt{font-size:var(--ruby-reading-size)}.vertical-rl{writing-mode:vertical-rl}

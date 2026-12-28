@@ -1,0 +1,1 @@
+function e(e){let t=/^#([0-9a-f]{6})$/i.exec(e.trim());if(!t?.[1])return!1;let n=t[1],[r=0,i=0,a=0]=[0,2,4].map(e=>{let t=parseInt(n.slice(e,e+2),16)/255;return t<=.03928?t/12.92:((t+.055)/1.055)**2.4});return .2126*r+.7152*i+.0722*a<.18}export{e as t};

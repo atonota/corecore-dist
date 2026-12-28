@@ -1,0 +1,1 @@
+import{n as e}from"./useViewData-CcEiNjbg.js";import{t}from"./react-CCwuBFcQ.js";import"./modules-BYgQdB3p.js";var n=t();function r({value:t,children:r}){return(0,n.jsx)(e.Provider,{value:t,children:r})}export{r as t};

@@ -1,0 +1,1 @@
+export{t as base}from"./base-tr-j57McTbV.js";

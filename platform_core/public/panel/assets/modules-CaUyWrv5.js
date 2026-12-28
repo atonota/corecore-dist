@@ -1,0 +1,1 @@
+export{t as createShellModuleEnvironment,n as withModuleLocale}from"./modules-BYgQdB3p.js";

@@ -1,0 +1,1 @@
+import{t as e}from"./client-BXsDnTPd.js";function t({api:t,mode:n=`live`,...r}){return{...r,mode:n,client:e(t)}}function n(e,t){return e.locale===t?e:{...e,locale:t}}export{n,t};

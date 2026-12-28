@@ -1,0 +1,1 @@
+export{t as base}from"./base-en-GB-CWl85Zlq.js";

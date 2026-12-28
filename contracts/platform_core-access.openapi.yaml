@@ -1,0 +1,2602 @@
+openapi: 3.1.0
+info:
+  title: platform_core access rule engine
+  version: 0.1.0
+  summary: Endpoints for the permission reason, the scope summary and field level management.
+  description: |
+    This contract describes the endpoints of the `platform_core.access` module.
+    The decision note is the file `docs/decisions/0006-access-rule.md`.
+
+    The engine narrows records. The role permission grants access. The permission level closes a field.
+
+    There is no separate endpoint to add, change or delete a rule.
+    These jobs use Frappe's built-in endpoint: `/api/v2/document/PLT Access Rule`.
+    The fields of the “PLT Access Rule” record are in the `PLTAccessRule` schema below.
+
+    Identity: the Frappe session cookie. A POST request needs the `X-Frappe-CSRF-Token` header.
+    A guest without a session receives 403. A missing or expired session referenced by a cookie
+    receives 401 with `exc_type: SessionExpired` (shared contract SZ-8).
+    Frappe adds `session_expired: 1` for a missing session. The identity idle-timeout hook
+    returns the same exception type without that optional field (O-25).
+
+    The error response has Frappe's usual format. A permission error returns 403.
+    Invalid input returns 417. A record that is not found returns 404.
+    A read denial for an empty or unreadable document type uses "No permission to read this document type."
+    A search denial uses "No permission to search this document type."
+    Both messages are translated for the user's language without interpolating the document type name.
+servers:
+  - url: /api/method
+    description: Frappe endpoint root of the tenant site
+tags:
+  - name: explanation
+    description: Read-only endpoints. They do not change records.
+  - name: field-level
+    description: Field level management. It changes the site settings.
+  - name: role-permissions
+    description: Role permission rows (G-62). They change the site settings.
+  - name: audit-records
+    description: Audit records of the site (CC-P228, G-101). Read-only.
+  - name: search
+    description: Link search. Read-only. Replaces two Frappe endpoints at their own address.
+  - name: realtime
+    description: Room check of the realtime server. Read-only. Replaces one Frappe endpoint at its own address.
+paths:
+  /platform_core.api.access.create_api_key:
+    post:
+      operationId: createApiKey
+      summary: Issue a service key for this site as a Tenant Admin or System Manager.
+      description: |
+        Select record operations allowed by both the manager and the configured service_account_scopes entry.
+        Send Authorization with the value "ServiceKey <secret>" without a session cookie.
+        Invalid or revoked credentials return 401. Operations outside the key return 403.
+        REST lists return names visible to both users within an issuer page (limit 1 to 100,
+        default 20, offset start or limit_start). Only pagination parameters are accepted.
+        Read and write use a named record. Method calls, counts and linked expansions are denied.
+      security:
+        - frappeSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [service_user, operations]
+              properties:
+                service_user: {type: string}
+                operations:
+                  type: array
+                  minItems: 1
+                  items: {type: string, pattern: '^.+:(read|write|delete)$'}
+                  examples: [['ToDo:read']]
+      responses:
+        "200":
+          description: The secret is shown only in this response.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: object
+                    required: [name, secret]
+                    properties:
+                      name: {type: string}
+                      secret: {type: string, minLength: 43, maxLength: 43}
+        "401": {$ref: '#/components/responses/SessionExpired'}
+        "403": {description: Manager or operation not authorized.}
+  /platform_core.api.access.list_api_keys:
+    get:
+      operationId: listApiKeys
+      description: Returns active and revoked keys on the current site, newest first, without credentials.
+      summary: List up to 100 service keys for managers.
+      parameters:
+        - name: start
+          in: query
+          description: Number of keys to skip.
+          schema: {type: integer, minimum: 0, default: 0}
+      security:
+        - frappeSession: []
+      responses:
+        "200":
+          description: Key metadata without the secret or its hash.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [name, service_user, owner, creation, operations, revoked_at]
+                      properties:
+                        name: {type: string}
+                        service_user: {type: string}
+                        owner: {type: string}
+                        creation: {type: string}
+                        operations: {type: array, items: {type: string}}
+                        revoked_at: {type: [string, 'null']}
+        "401": {$ref: '#/components/responses/SessionExpired'}
+        "403": {description: Manager permission required.}
+  /platform_core.api.access.revoke_api_key:
+    post:
+      operationId: revokeApiKey
+      description: Records the revocation once. Further requests with the key return 401.
+      summary: Revoke a service key on this site as a manager.
+      security:
+        - frappeSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key_id]
+              properties:
+                key_id: {type: string}
+      responses:
+        "200":
+          description: The key is revoked. Repeating the request adds no audit event.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: object
+                    required: [name]
+                    properties:
+                      name: {type: string}
+        "401": {$ref: '#/components/responses/SessionExpired'}
+        "403": {description: Manager permission required.}
+        "404": {description: Unknown key on this site.}
+  /platform_core.activity_feed.list_events:
+    get:
+      tags: [explanation]
+      operationId: listActivityEvents
+      summary: Read up to 100 events for one permitted record, newest first.
+      description: The session language selects the message. Missing translations use English.
+      security:
+        - frappeSession: []
+      parameters:
+        - name: reference_doctype
+          in: query
+          required: true
+          schema: {type: string, maxLength: 140}
+        - name: reference_name
+          in: query
+          required: true
+          schema: {type: string, maxLength: 140}
+        - name: start
+          in: query
+          schema: {type: integer, minimum: 0, default: 0}
+      responses:
+        "200":
+          description: Events from this site only.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: array
+                    maxItems: 100
+                    items:
+                      type: object
+                      required: [event_code, message, recorded_at]
+                      properties:
+                        event_code: {type: string}
+                        message: {type: string}
+                        recorded_at: {type: string}
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: The session cannot read this record.
+        "404":
+          description: The record does not exist.
+  /platform_core.api.access.explain_permission:
+    get:
+      tags: [explanation]
+      operationId: explainPermission
+      summary: Explains the reason for the permission on a record.
+      description: |
+        The endpoint says whether a user can do an operation on a record.
+        The endpoint also gives the reason. The endpoint does not change records.
+
+        An ordinary user can ask only about their own permission.
+        An ordinary user gets a single denial reason: `not_permitted_or_missing`.
+        The same value returns when the record does not exist. This way the endpoint does not reveal that a record exists.
+        The `rules` list is empty in the response to an ordinary user.
+
+        A Website User calls this endpoint only with the “Tenant Admin” role (G-62).
+        The endpoint is on the shell's allow-list (`website_user_allowed_methods`). The endpoint
+        itself returns 403 to a Website User without that role. A “Tenant Admin” asks only
+        about their own permission, as an ordinary user does. Rule detail goes only to the
+        “System Manager” role.
+
+        The “System Manager” role can also ask about another user.
+        This role sees the rules one by one. It gets 404 when the record does not exist.
+
+        The endpoint first checks the caller's read permission on the document type. It returns 403 when there is no permission.
+        It also returns 403 when the document type is empty or does not exist.
+
+        In a denial response to an ordinary user, `layers.access_rule` and `layers.share`
+        return false. These two values return with their real state only to the “System Manager” role.
+
+        The `allowed` value is Frappe's final decision. The role permission, the user permission,
+        the access rule and the share all go into this decision together.
+      security:
+        - frappeSession: []
+      parameters:
+        - name: doctype
+          in: query
+          required: true
+          description: Name of the document type. For example `Employee`.
+          schema: {type: string, maxLength: 140}
+        - name: name
+          in: query
+          required: true
+          description: Name of the record.
+          schema: {type: string, maxLength: 140}
+        - name: ptype
+          in: query
+          required: false
+          description: Name of the operation. It counts as `read` when it is not given.
+          schema:
+            type: string
+            enum: [read, write, create, delete, submit, cancel]
+            default: read
+        - name: user
+          in: query
+          required: false
+          description: |
+            The user whose permission is asked. It counts as the session owner when it is not given.
+            Only the “System Manager” role can ask about another user.
+          schema: {type: string, maxLength: 140}
+      responses:
+        "200":
+          description: The decision and its reason.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message: {$ref: "#/components/schemas/Explanation"}
+              examples:
+                employeeDenied:
+                  summary: An employee asks about someone else's record.
+                  value:
+                    message:
+                      doctype: ER Test Talep
+                      name: a1b2c3d4e5
+                      ptype: read
+                      user: er.employee1@example.test
+                      allowed: false
+                      reason: not_permitted_or_missing
+                      governed: true
+                      layers: {role: true, access_rule: false, share: false}
+                      rules: []
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: |
+            A guest request. Or an ordinary user asked about another user.
+            Or the caller has no read permission on the document type.
+        "404":
+          description: The record does not exist. It returns only to the “System Manager” role.
+        "417":
+          description: |
+            The input is invalid. For example `ptype` is not one of the allowed values.
+            A child table, a single-record type and a virtual type also get this response.
+
+  /platform_core.api.access.get_access_summary:
+    get:
+      tags: [explanation]
+      operationId: getAccessSummary
+      summary: Returns the scopes of the session owner on a document type.
+      description: |
+        The endpoint returns a summary of the active rules that match the session owner.
+        A Website User can call it too: it is on the shell's allow-list
+        (`website_user_allowed_methods`). The user sees only their own scopes, never rule names,
+        rule fields or the scopes of other users.
+        The interface uses this summary to tell the user which records will be visible.
+        The endpoint does not change records.
+
+        The summary carries only access rules. It does not carry the role permission or the field permission.
+        The field permissions are in the `platform_core.api.meta.get_doctype` endpoint.
+
+        When the document type is not governed, `governed` returns false and the lists are empty.
+        In that case the role permission applies on its own.
+        When the document type is governed, an empty list shows that there is no access for that operation.
+
+        The endpoint returns 403 when the user has no read permission on the document type.
+        It also returns 403 when the document type is empty or does not exist. This way the endpoint does not reveal that a type exists.
+      security:
+        - frappeSession: []
+      parameters:
+        - name: doctype
+          in: query
+          required: true
+          description: Name of the document type.
+          schema: {type: string, maxLength: 140}
+      responses:
+        "200":
+          description: The scope summary.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message: {$ref: "#/components/schemas/AccessSummary"}
+              examples:
+                manager:
+                  summary: A user who has both the employee role and the manager role.
+                  value:
+                    message:
+                      doctype: ER Test Talep
+                      governed: true
+                      operations:
+                        read: [own, team]
+                        write: [own]
+                        create: [own]
+                        delete: []
+                        submit: []
+                        cancel: []
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: A guest request, no read permission on the document type, or the document type does not exist.
+
+  /platform_core.api.access.set_field_level:
+    post:
+      tags: [field-level]
+      operationId: setFieldLevel
+      summary: Changes the permission level of a field.
+      description: |
+        The endpoint changes the `permlevel` value of the field. The change is kept
+        in a “Property Setter” record. Frappe's document type definition does not change.
+
+        **This endpoint changes the site settings.** A field at level 1 or above closes
+        to all roles that have no permission at that level. The field does not return
+        in the list, in the record or in the export. The effect starts at once.
+
+        The operation can be undone. The same endpoint is called again with the old level.
+        `previous_permlevel` in the response gives the old level.
+
+        The endpoint is open only to the “System Manager” role.
+        The caller must also have permission to create a “Property Setter” record.
+        The endpoint does not touch standard fields. For example `name` and `owner` do not change.
+        The endpoint does not start a paid job.
+      security:
+        - frappeSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [doctype, fieldname, permlevel]
+              additionalProperties: false
+              properties:
+                doctype:
+                  type: string
+                  maxLength: 140
+                  description: Name of the document type.
+                fieldname:
+                  type: string
+                  maxLength: 140
+                  description: Name of the field. The field must be defined in the document type.
+                permlevel:
+                  type: integer
+                  minimum: 0
+                  maximum: 9
+                  description: The new permission level. 0 is the level open to everyone.
+            examples:
+              salary:
+                value: {doctype: ER Test Request, fieldname: salary_amount, permlevel: 1}
+      responses:
+        "200":
+          description: The new level and the old level of the field.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: object
+                    required: [doctype, fieldname, permlevel, previous_permlevel]
+                    properties:
+                      doctype: {type: string}
+                      fieldname: {type: string}
+                      permlevel: {type: integer, minimum: 0, maximum: 9}
+                      previous_permlevel: {type: integer, minimum: 0, maximum: 9}
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: The user is not “System Manager” or is a guest.
+        "404":
+          description: The document type does not exist.
+        "417":
+          description: |
+            The field does not exist, the field is standard, or the level is not between 0 and 9.
+            A document type that holds the permission system also gets this response. For example “PLT Access Rule”.
+
+  /platform_core.api.access.set_level_access:
+    post:
+      tags: [field-level]
+      operationId: setLevelAccess
+      summary: Gives a role read and write permission at a permission level.
+      description: |
+        The endpoint sets the level permission of the role on a document type. The change
+        is kept in a “Custom DocPerm” record.
+
+        **This endpoint changes the site settings.** When `read` and `write` are both false,
+        the permission of the role at that level is deleted. The role can no longer see the fields at that level.
+        The effect starts at once.
+
+        The endpoint does not touch level 0. Level 0 is the base access.
+        The base access is managed from Frappe's role permission screen or endpoint.
+
+        The operation can be undone. The same endpoint is called again with the old values.
+        The endpoint is open only to the “System Manager” role.
+        The caller must also have write permission on the “Custom DocPerm” record.
+        The endpoint does not start a paid job.
+      security:
+        - frappeSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [doctype, role, permlevel, read, write]
+              additionalProperties: false
+              properties:
+                doctype:
+                  type: string
+                  maxLength: 140
+                  description: Name of the document type.
+                role:
+                  type: string
+                  maxLength: 140
+                  description: Name of the role. The role must be defined on the site.
+                permlevel:
+                  type: integer
+                  minimum: 1
+                  maximum: 9
+                  description: The permission level. Level 0 is not accepted.
+                read:
+                  type: boolean
+                  description: The role can read the fields at this level.
+                write:
+                  type: boolean
+                  description: |
+                    The role can change the fields at this level.
+                    Write permission cannot be given without read permission.
+            examples:
+              hr:
+                value: {doctype: ER Test Request, role: ER HR, permlevel: 1, read: true, write: true}
+      responses:
+        "200":
+          description: The final permission of the role at that level.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: object
+                    required: [doctype, role, permlevel, read, write]
+                    properties:
+                      doctype: {type: string}
+                      role: {type: string}
+                      permlevel: {type: integer, minimum: 1, maximum: 9}
+                      read: {type: boolean}
+                      write: {type: boolean}
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: The user is not “System Manager” or is a guest.
+        "404":
+          description: The document type or the role does not exist.
+        "417":
+          description: |
+            The level is not between 1 and 9, or write was requested without read.
+            A document type that holds the permission system also gets this response.
+
+  /platform_core.api.access.list_role_permissions:
+    get:
+      tags: [role-permissions]
+      operationId: listRolePermissions
+      summary: Returns the role permission rows of a document type (G-62).
+      description: |
+        The endpoint returns every permission row of the document type.
+        Stored rows (“Custom DocPerm”) win over the standard rows of the type.
+        `stored` is false when the type still uses its standard rows.
+        The endpoint does not change records.
+
+        Only the “System Manager” and “Tenant Admin” roles call this endpoint.
+        A Website User with the “Tenant Admin” role calls it too: it is on the shell's
+        allow-list (`website_user_allowed_methods`). Every other caller gets 403.
+      security:
+        - frappeSession: []
+      parameters:
+        - name: doctype
+          in: query
+          required: true
+          description: Name of the document type.
+          schema: {type: string, maxLength: 140}
+      responses:
+        "200":
+          description: The permission rows of the type.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: object
+                    required: [doctype, stored, rows]
+                    properties:
+                      doctype: {type: string}
+                      stored: {type: boolean}
+                      rows:
+                        type: array
+                        items: {$ref: "#/components/schemas/RolePermissionRow"}
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: A guest request, or the caller has neither of the two manager roles.
+        "404":
+          description: The document type does not exist.
+        "417":
+          description: The document type is a child table.
+
+  /platform_core.api.access.deliver_audit_events:
+    post:
+      tags: [role-permissions]
+      operationId: deliverAuditEvents
+      summary: Send up to ten chained audit history events in creation, type and name order (CC-187, CC-P227).
+      description: |
+        A System Manager with read access across the site's audit history types calls this by hand
+        without parameters. No scheduled job invokes it. The site setting `audit_delivery_url`
+        selects the HTTPS receiver.
+
+        Events are collected across every audit document type declared by `platform_core.audit_history`
+        (`Activity Log`, `Access Log`, `Permission Log`, `Version`, `PLT Role Change`,
+        `PLT AI Action Log`, `PLT Terms Acceptance` and module-declared `audit_history_doctypes`)
+        in strict `(creation, doctype, name)` order. Sensitive personal and raw-content fields stay out.
+
+        Each POST carries `doctype`, `name`, `creation`, the allowlisted structural fields of that
+        audit type, a 1-based `sequence`, `previous_digest` (64 lowercase hex zeros for the first
+        event, or the SHA-256 `digest` of the preceding event) and `digest` (SHA-256 over the
+        canonical JSON of the event without `digest`). Only a 2xx response records the event in the
+        site's delivery chain and advances the checkpoint. Retry after an interruption to resume from
+        the first unconfirmed event without skipping records.
+      security:
+        - frappeSession: []
+      responses:
+        "200":
+          description: A missing receiver or the first unconfirmed event sets failed to true.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: object
+                    required: [delivered, failed]
+                    properties:
+                      delivered: {type: integer, minimum: 0, maximum: 10}
+                      failed: {type: boolean}
+        "401":
+          description: Session expired.
+        "403":
+          description: The caller cannot export audit history records.
+
+  /platform_core.api.access.verify_audit_chain:
+    post:
+      tags: [role-permissions]
+      operationId: verifyAuditChain
+      summary: Verify the SHA-256 hash chain of exported audit records by hand (CC-P227).
+      description: |
+        A System Manager with read access across the site's audit history types calls this by hand.
+        No scheduled job invokes it; the same check is also available through the `verify-audit-chain`
+        bench command. The operation writes no record.
+
+        When `events` is omitted, the endpoint verifies the site's recorded exported audit chain
+        against the current audit history records in `(creation, doctype, name)` order. When `events`
+        is given, it verifies the SHA-256 chain links (`sequence`, `previous_digest` and `digest`) of
+        that exported list and cross-checks against the site's recorded delivery chain when present.
+        If any record was altered, deleted or inserted out of order, `valid` is `false` and
+        `broken_at` names the exact zero-based `index`, 1-based `sequence`, `doctype`, `name` and
+        failure `reason`. Unknown request fields get 400.
+      security:
+        - frappeSession: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                events:
+                  type: [array, "null"]
+                  description: Optional exported audit events to verify in sequence order.
+                  items: {$ref: "#/components/schemas/ExportedAuditEvent"}
+      responses:
+        "200":
+          description: Verification outcome for the audit hash chain.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message: {$ref: "#/components/schemas/AuditChainVerificationReport"}
+        "400":
+          description: Unknown request field or malformed `events` list.
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: A guest request, or the caller lacks System Manager and audit read permissions.
+  /platform_core.api.access.list_permission_logs:
+    get:
+      tags: [role-permissions]
+      operationId: listPermissionLogs
+      summary: Returns a page of Permission Log rows, the newest first (G-62, G-98).
+      description: |
+        Frappe writes a Permission Log row when a role profile, the roles of a user
+        or a permission row changes. The endpoint reads these rows. It changes no record.
+
+        Only the “System Manager” and “Tenant Admin” roles call this endpoint.
+        The endpoint is on the shell's allow-list (`website_user_allowed_methods`).
+        Every other caller gets 403. The document route of “Permission Log” stays closed
+        to the “Tenant Admin” role.
+        An unknown query field gets 400.
+      security:
+        - frappeSession: []
+      parameters:
+        - name: for_doctype
+          in: query
+          required: false
+          description: Only rows of this document type. For example `User` or `Role Profile`.
+          schema: {type: string, maxLength: 140}
+        - name: for_document
+          in: query
+          required: false
+          description: Only rows of this record.
+          schema: {type: string, maxLength: 140}
+        - name: start
+          in: query
+          required: false
+          description: The number of rows to skip.
+          schema: {type: integer, minimum: 0, default: 0}
+        - name: page_length
+          in: query
+          required: false
+          description: The number of rows in the page.
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+      responses:
+        "200":
+          description: A page of rows.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: object
+                    required: [logs, start, page_length, has_more]
+                    properties:
+                      logs:
+                        type: array
+                        items: {$ref: "#/components/schemas/PermissionLogRow"}
+                      start: {type: integer}
+                      page_length: {type: integer}
+                      has_more:
+                        type: boolean
+                        description: True when a next page exists.
+        "400":
+          description: A query field is unknown, or a number is out of range.
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: A guest request, or the caller has neither of the two manager roles.
+
+  /platform_core.api.access.list_ai_action_logs:
+    get:
+      tags: [role-permissions]
+      operationId: listAiActionLogs
+      summary: Returns a page of AI Action Log rows, the newest first (G-64).
+      description: |
+        The AI access layer writes one “PLT AI Action Log” row for each step of an AI call
+        and for each denial. The endpoint reads these rows. It changes no record.
+
+        Only the “System Manager” and “Tenant Admin” roles call this endpoint.
+        The endpoint is on the shell's allow-list (`website_user_allowed_methods`).
+        Every other caller gets 403. The document route of the type stays closed
+        to the “Tenant Admin” role.
+        The page leaves out the conversation digest, the client text and the argument hash.
+        An unknown query field gets 400.
+      security:
+        - frappeSession: []
+      parameters:
+        - name: target_doctype
+          in: query
+          required: false
+          description: Only rows about this document type. For example `Leave Application`.
+          schema: {type: string, maxLength: 140}
+        - name: target_name
+          in: query
+          required: false
+          description: Only rows about this record.
+          schema: {type: string, maxLength: 140}
+        - name: decision
+          in: query
+          required: false
+          description: Only rows with this decision.
+          schema: {type: string, enum: [allowed, denied, error]}
+        - name: start
+          in: query
+          required: false
+          description: The number of rows to skip.
+          schema: {type: integer, minimum: 0, default: 0}
+        - name: page_length
+          in: query
+          required: false
+          description: The number of rows in the page.
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+      responses:
+        "200":
+          description: A page of rows.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: object
+                    required: [logs, start, page_length, has_more]
+                    properties:
+                      logs:
+                        type: array
+                        items: {$ref: "#/components/schemas/AIActionLogRow"}
+                      start: {type: integer}
+                      page_length: {type: integer}
+                      has_more:
+                        type: boolean
+                        description: True when a next page exists.
+        "400":
+          description: A query field is unknown, a value is not allowed, or a number is out of range.
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: A guest request, or the caller has neither of the two manager roles.
+
+  /platform_core.api.access.list_audit_records:
+    get:
+      tags: [audit-records]
+      operationId: listAuditRecords
+      summary: Returns a page of “Activity Log”, “Access Log” or “Version” rows, the newest first (CC-P228).
+      description: |
+        Frappe writes these audit rows. The endpoint reads them. It changes no record.
+        Each row has the same columns, whatever its type.
+        A “Version” row names the changed fields only. The old and new values stay in the record.
+
+        Only the company administrator calls this endpoint: the “System Manager” and
+        “Tenant Admin” roles. The endpoint is on the shell's allow-list (`website_user_allowed_methods`).
+        Every other caller gets 403, before the query is checked. The document routes of the
+        three types stay closed to the “Tenant Admin” role.
+        An unknown query field, a missing or unknown `record_type`, a wrong date or
+        a number out of range gets 400.
+      security:
+        - frappeSession: []
+      parameters:
+        - name: record_type
+          in: query
+          required: true
+          description: The audit record type to read.
+          schema: {type: string, enum: [Activity Log, Access Log, Version]}
+        - name: user
+          in: query
+          required: false
+          description: |
+            Only rows of this user. For “Activity Log” and “Access Log” this is the `user` field.
+            For “Version” this is the user who made the change (`owner`).
+          schema: {type: string, maxLength: 140}
+        - name: from_date
+          in: query
+          required: false
+          description: Only rows created on this day or later, in the site's time zone. For example `2026-12-01`.
+          schema: {type: string, format: date}
+        - name: to_date
+          in: query
+          required: false
+          description: Only rows created on this day or earlier. It must not be before `from_date`.
+          schema: {type: string, format: date}
+        - name: reference_doctype
+          in: query
+          required: false
+          description: |
+            Only rows about this document type. For example `ToDo`.
+            For “Activity Log” this is `reference_doctype`, for “Access Log” `export_from`
+            and for “Version” `ref_doctype`.
+          schema: {type: string, maxLength: 140}
+        - name: start
+          in: query
+          required: false
+          description: The number of rows to skip.
+          schema: {type: integer, minimum: 0, default: 0}
+        - name: page_length
+          in: query
+          required: false
+          description: The number of rows in the page.
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+      responses:
+        "200":
+          description: A page of rows.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: object
+                    required: [record_type, records, start, page_length, has_more]
+                    properties:
+                      record_type: {type: string, enum: [Activity Log, Access Log, Version]}
+                      records:
+                        type: array
+                        items: {$ref: "#/components/schemas/AuditRecordRow"}
+                      start: {type: integer}
+                      page_length: {type: integer}
+                      has_more:
+                        type: boolean
+                        description: True when a next page exists.
+        "400":
+          description: A query field is unknown, a value is not allowed, or a number is out of range.
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: A guest request, or the caller is not the company administrator.
+
+  /platform_core.api.access.export_audit_records:
+    get:
+      tags: [audit-records]
+      operationId: exportAuditRecords
+      summary: Returns the audit rows that match the filters as one CSV file (CC-P228).
+      description: |
+        The file has the columns of `AuditRecordRow` in this order:
+        `record_type`, `name`, `created_at`, `user`, `reference_doctype`, `reference_name`,
+        `action`, `status`, `details`, `ip_address`. The first line holds the column names.
+        The rows are the newest first. The file is written by the invoice CSV writer
+        (`platform_core.invoice_export.rows_to_csv`). Text that starts like a formula gets a
+        leading apostrophe, so a spreadsheet does not run it.
+
+        The endpoint reads. It changes no record. At most 5000 rows leave in one file.
+        When more rows match, the endpoint gets 400 and the caller narrows the filters.
+
+        Same callers as `list_audit_records`. Every other caller gets 403.
+        The endpoint allows 20 calls a minute for each user.
+      security:
+        - frappeSession: []
+      parameters:
+        - name: record_type
+          in: query
+          required: true
+          description: The audit record type to read.
+          schema: {type: string, enum: [Activity Log, Access Log, Version]}
+        - name: user
+          in: query
+          required: false
+          description: |
+            Only rows of this user. For “Activity Log” and “Access Log” this is the `user` field.
+            For “Version” this is the user who made the change (`owner`).
+          schema: {type: string, maxLength: 140}
+        - name: from_date
+          in: query
+          required: false
+          description: Only rows created on this day or later, in the site's time zone. For example `2026-12-01`.
+          schema: {type: string, format: date}
+        - name: to_date
+          in: query
+          required: false
+          description: Only rows created on this day or earlier. It must not be before `from_date`.
+          schema: {type: string, format: date}
+        - name: reference_doctype
+          in: query
+          required: false
+          description: |
+            Only rows about this document type. For example `ToDo`.
+            For “Activity Log” this is `reference_doctype`, for “Access Log” `export_from`
+            and for “Version” `ref_doctype`.
+          schema: {type: string, maxLength: 140}
+        - name: file_format
+          in: query
+          required: false
+          description: |
+            `csv` uses a comma between columns. `csv_semicolon` uses a semicolon between columns.
+          schema: {type: string, enum: [csv, csv_semicolon], default: csv}
+      responses:
+        "200":
+          description: The CSV file, sent as an attachment named `audit-<type>.csv`. For example `audit-version.csv`.
+          headers:
+            Content-Disposition:
+              schema: {type: string}
+              description: '`attachment` with the file name.'
+            Cache-Control:
+              schema: {type: string, const: "private, no-store"}
+          content:
+            text/csv:
+              schema: {type: string}
+        "400":
+          description: A query field is unknown, a value is not allowed, or more than 5000 rows match.
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: A guest request, or the caller is not the company administrator.
+        "429":
+          description: More than 20 calls in a minute.
+
+  /platform_core.api.access.set_role_permission:
+    post:
+      tags: [role-permissions]
+      operationId: setRolePermission
+      summary: Creates or changes the permission row of a role on a document type (G-62).
+      description: |
+        **This endpoint changes the site settings.** The row is kept in a “Custom DocPerm” record.
+        The effect starts at once.
+
+        When the type has no stored rows yet, its standard rows are copied first.
+        This way the other roles keep their permission.
+        Only the rights named in `permissions` change. The other rights of the row stay.
+
+        Only the “System Manager” and “Tenant Admin” roles call this endpoint.
+        A “Tenant Admin” gets 403 in these cases:
+        the role is a standard role (“Administrator”, “System Manager”, “Script Manager”,
+        “All”, “Guest”) or “Tenant Admin”;
+        the document type belongs to the `frappe` or `platform_core` application;
+        the document type is a single-record type or has a password field.
+
+        The operation can be undone. The same endpoint is called again with the old values.
+        The endpoint does not start a paid job.
+      security:
+        - frappeSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [doctype, role, permissions]
+              additionalProperties: false
+              properties:
+                doctype: {type: string, maxLength: 140}
+                role: {type: string, maxLength: 140}
+                permlevel: {type: integer, minimum: 0, maximum: 9, default: 0}
+                if_owner: {type: integer, enum: [0, 1], default: 0}
+                permissions:
+                  type: object
+                  minProperties: 1
+                  description: Rights to set. A key is one of Frappe's rights, such as `read` or `write`.
+                  additionalProperties: {type: boolean}
+            examples:
+              reader:
+                value: {doctype: Note, role: Sales User, permissions: {read: true}}
+      responses:
+        "200":
+          description: The final permission row.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    allOf:
+                      - {$ref: "#/components/schemas/RolePermissionRow"}
+                      - type: object
+                        required: [doctype]
+                        properties:
+                          doctype: {type: string}
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: A guest request, a caller without the two manager roles, or a protected role or type.
+        "404":
+          description: The document type or the role does not exist.
+        "417":
+          description: An unknown right, a level outside 0 to 9, a child table, or a row Frappe does not accept.
+
+  /platform_core.api.access.remove_role_permission:
+    post:
+      tags: [role-permissions]
+      operationId: removeRolePermission
+      summary: Deletes the permission row of a role on a document type (G-62).
+      description: |
+        **This endpoint changes the site settings.** The role loses the rights of that row at once.
+        When the type has no stored rows yet, its standard rows are copied first.
+
+        The callers and the 403 cases are the same as in `set_role_permission`.
+        The operation can be undone with `set_role_permission`.
+      security:
+        - frappeSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [doctype, role]
+              additionalProperties: false
+              properties:
+                doctype: {type: string, maxLength: 140}
+                role: {type: string, maxLength: 140}
+                permlevel: {type: integer, minimum: 0, maximum: 9, default: 0}
+                if_owner: {type: integer, enum: [0, 1], default: 0}
+      responses:
+        "200":
+          description: The key of the deleted row.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: object
+                    required: [doctype, role, permlevel, if_owner]
+                    properties:
+                      doctype: {type: string}
+                      role: {type: string}
+                      permlevel: {type: integer}
+                      if_owner: {type: integer}
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: A guest request, a caller without the two manager roles, or a protected role or type.
+        "404":
+          description: The document type, the role or the row does not exist.
+        "417":
+          description: A level outside 0 to 9, or a child table.
+
+  /platform_core.access.link_search.search_link:
+    get:
+      x-frappe-original: [frappe.desk.search.search_link]
+      tags: [search]
+      operationId: searchLink
+      summary: Link search behind the link search rule.
+      description: |
+        The engine puts this function in place of `frappe.desk.search.search_link`.
+        Clients keep calling `/api/method/frappe.desk.search.search_link`. The address and the
+        inputs do not change. POST is accepted too, with the same inputs in the body.
+
+        The endpoint does not change any record.
+
+        The standard search is unchanged. Its result passes the record rules and field levels.
+        On a governed document type every custom search function is refused with 403,
+        for every user, “Administrator” included. There is no allow list. A custom search function can come from the `query`
+        input or from the `standard_queries` hook. Both follow the same rule.
+        On a document type that is not governed a custom search runs as Frappe runs it.
+      security:
+        - frappeSession: []
+      parameters:
+        - name: doctype
+          in: query
+          required: true
+          description: Document type to search in.
+          schema: {type: string, maxLength: 140}
+        - name: txt
+          in: query
+          required: true
+          description: Search text. It may be empty.
+          schema: {type: string}
+        - name: query
+          in: query
+          required: false
+          description: |
+            Dotted path of a custom search function. On a governed document type it is always refused.
+          schema: {type: string}
+        - name: filters
+          in: query
+          required: false
+          description: Filters as JSON, passed on to the search.
+          schema: {type: string}
+        - name: page_length
+          in: query
+          required: false
+          description: Maximum number of results.
+          schema: {type: integer, default: 10}
+        - name: searchfield
+          in: query
+          required: false
+          description: Field to search in. Defaults to the name.
+          schema: {type: string}
+        - name: reference_doctype
+          in: query
+          required: false
+          description: Document type of the form that holds the link field.
+          schema: {type: string}
+        - name: link_fieldname
+          in: query
+          required: false
+          description: Name of the link field in the reference document type.
+          schema: {type: string}
+        - name: ignore_user_permissions
+          in: query
+          required: false
+          description: Frappe honours it only when the link field itself allows it.
+          schema: {type: boolean, default: false}
+      responses:
+        "200":
+          description: Matching records.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: array
+                    items:
+                      type: object
+                      required: [value]
+                      properties:
+                        value: {type: string, description: Name of the record.}
+                        label: {type: string, description: Title shown for the record.}
+                        description: {type: string, description: Extra text shown under the title.}
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: |
+            Guest request, an empty or missing document type, no `select` or `read` permission
+            on the document type, or a custom search function that is not allowed on a governed document type.
+        "417":
+          description: Invalid input.
+
+  /platform_core.access.link_search.search_widget:
+    get:
+      x-frappe-original: [frappe.desk.search.search_widget]
+      tags: [search]
+      operationId: searchWidget
+      summary: Raw link search behind the link search rule.
+      description: |
+        The engine puts this function in place of `frappe.desk.search.search_widget`.
+        Clients keep calling `/api/method/frappe.desk.search.search_widget`. The address and the
+        inputs do not change. POST is accepted too, with the same inputs in the body.
+
+        The endpoint does not change any record. It follows the same rule as `search_link`
+        and returns the rows of the search without formatting them for a link field.
+      security:
+        - frappeSession: []
+      parameters:
+        - name: doctype
+          in: query
+          required: true
+          description: Document type to search in.
+          schema: {type: string, maxLength: 140}
+        - name: txt
+          in: query
+          required: true
+          description: Search text. It may be empty.
+          schema: {type: string}
+        - name: query
+          in: query
+          required: false
+          description: |
+            Dotted path of a custom search function. On a governed document type it is always refused.
+          schema: {type: string}
+        - name: filters
+          in: query
+          required: false
+          description: Filters as JSON, passed on to the search.
+          schema: {type: string}
+        - name: page_length
+          in: query
+          required: false
+          description: Maximum number of results.
+          schema: {type: integer, default: 10}
+        - name: searchfield
+          in: query
+          required: false
+          description: Field to search in. Defaults to the name.
+          schema: {type: string}
+        - name: reference_doctype
+          in: query
+          required: false
+          description: Document type of the form that holds the link field.
+          schema: {type: string}
+        - name: link_fieldname
+          in: query
+          required: false
+          description: Name of the link field in the reference document type.
+          schema: {type: string}
+        - name: ignore_user_permissions
+          in: query
+          required: false
+          description: Frappe honours it only when the link field itself allows it.
+          schema: {type: boolean, default: false}
+        - name: start
+          in: query
+          required: false
+          description: Number of results to skip.
+          schema: {type: integer, default: 0}
+        - name: filter_fields
+          in: query
+          required: false
+          description: Extra fields to return, as JSON.
+          schema: {type: string}
+        - name: as_dict
+          in: query
+          required: false
+          description: Return each row as an object instead of a list.
+          schema: {type: boolean, default: false}
+        - name: for_link_validation
+          in: query
+          required: false
+          description: Frappe's own input. The search matches the record name exactly.
+          schema: {type: boolean, default: false}
+        - name: query_filters_as_dict
+          in: query
+          required: false
+          description: Frappe's own input. It passes the filters to a custom search function as an object.
+          schema: {type: boolean, default: false}
+      responses:
+        "200":
+          description: Matching rows. Each row starts with the record name.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: array
+                    items:
+                      oneOf:
+                        - type: array
+                          items: {}
+                        - type: object
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: |
+            Guest request, an empty or missing document type, no `select` or `read` permission
+            on the document type, or a custom search function that is not allowed on a governed document type.
+        "417":
+          description: Invalid input.
+
+  /platform_core.access.link_search.validate_link_and_fetch:
+    get:
+      x-frappe-original: [frappe.client.validate_link_and_fetch]
+      tags: [search]
+      operationId: validateLinkAndFetch
+      summary: Link validation behind the link search rule.
+      description: |
+        The engine puts this function in place of `frappe.client.validate_link_and_fetch`.
+        Clients keep calling `/api/method/frappe.client.validate_link_and_fetch`. The address and
+        the inputs do not change. POST is accepted too, with the same inputs in the body.
+
+        Frappe's function passes the `query` input to its search from Python, past the two search
+        endpoints. A custom search function would then confirm that a record exists which the
+        user cannot see. The endpoint follows the same rule as `search_link`. It does not change
+        any record.
+      security:
+        - frappeSession: []
+      parameters:
+        - name: doctype
+          in: query
+          required: true
+          description: Document type of the linked record.
+          schema: {type: string}
+        - name: docname
+          in: query
+          required: true
+          description: Name of the linked record.
+          schema: {type: string}
+        - name: fields_to_fetch
+          in: query
+          required: false
+          description: Field names to return with the name, as JSON. Each field passes Frappe's read check.
+          schema: {type: string}
+        - name: query
+          in: query
+          required: false
+          description: Custom search function. It is refused on a governed document type.
+          schema: {type: string}
+        - name: filters
+          in: query
+          required: false
+          description: Filters of the link field, as JSON.
+          schema: {type: string}
+      responses:
+        "200":
+          description: |
+            The name of the record and the fetched fields. An empty object when the record does
+            not exist or the user may not select it.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: object
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: |
+            Guest request, an empty or missing document type, no `select` or `read` permission
+            on the document type, or a custom search function on a governed document type.
+        "417":
+          description: Invalid input.
+
+  /platform_core.access.realtime.has_permission:
+    get:
+      x-frappe-original: [frappe.realtime.has_permission]
+      tags: [realtime]
+      operationId: realtimeHasPermission
+      summary: Room check of the realtime server behind the list rule.
+      description: |
+        The engine puts this function in place of `frappe.realtime.has_permission`. The realtime
+        server keeps calling `/api/method/frappe.realtime.has_permission` before a socket joins a
+        room. The address and the inputs do not change.
+
+        With a record name the answer is Frappe's: the record hook of the engine decides. Without
+        a record name the socket asks for the list room. That room gets `list_update` for every
+        record with its name and its editor. On a governed document type the list room is open
+        only to a user whose read rules cover every record (scope `all`, no filter). Other users
+        get 403. Their list does not refresh by itself. The endpoint does not change any record.
+
+        Frappe's own endpoint lets a guest in, so this one does too. The check inside refuses a
+        guest: Frappe's room check returns 403 without a session.
+      security: []
+      parameters:
+        - name: doctype
+          in: query
+          required: true
+          description: Document type of the room.
+          schema: {type: string}
+        - name: name
+          in: query
+          required: true
+          description: Name of the record. Empty for the list room of the document type.
+          schema: {type: string}
+        - name: ptype
+          in: query
+          required: false
+          description: Operation to check. Frappe's default is `read`.
+          schema: {type: string, default: read}
+      responses:
+        "200":
+          description: The socket may join the room.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: boolean
+                    const: true
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: |
+            Guest request without permission, no permission on the record, or a list room on a
+            governed document type for a user whom a rule narrows.
+        "429":
+          description: More than 600 requests in 60 seconds from one user.
+
+  /platform_core.api.access.create_record_link:
+    post:
+      operationId: createRecordLink
+      summary: Create a private record link.
+      description: |
+        The caller needs read and share permission on the record. The link expires after seven days and grants no access.
+        When the client sends an `Idempotency-Key` header (lowercase UUID 4), the key is combined with the company site,
+        account and operation. An identical repeat returns the first successful link without creating a second link,
+        and reusing the same key with a different body returns 422 `IdempotencyKeyReusedError`.
+      security:
+        - frappeSession: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional lowercase UUID 4 key to deduplicate repeated link creation requests.
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [doctype, name]
+              properties:
+                doctype: {type: string, description: "Target document type."}
+                name: {type: string, description: "Target record name."}
+      responses:
+        "200":
+          description: The private link was created or replayed from the first successful request.
+          headers:
+            Idempotent-Replayed:
+              description: "`true` when the response is replayed from an earlier identical request."
+              schema: {type: string, enum: ["true"]}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: object
+                    required: [id, path]
+                    properties:
+                      id: {type: string, description: "Link identifier used for revocation."}
+                      path: {type: string, description: "Relative link with the private token in the URL fragment."}
+        "400":
+          description: The `Idempotency-Key` header is empty or is not a lowercase UUID 4 (`IdempotencyKeyMissingError`).
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: Guest request. The caller has no session.
+        "404":
+          description: The record is unavailable.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: object
+                    required: [status]
+                    properties:
+                      status: {type: string, const: "unavailable"}
+        "409":
+          description: An earlier request with the same `Idempotency-Key` is still running (`IdempotencyInProgressError`).
+        "422":
+          description: The same `Idempotency-Key` was sent with a different body (`IdempotencyKeyReusedError`).
+
+  /platform_core.api.access.open_record_link:
+    post:
+      operationId: openRecordLink
+      summary: Open a private record link.
+      description: The recipient needs read permission on the target record. Send the token only in the request body. A later record that reuses the name of a deleted target is unavailable.
+      security:
+        - frappeSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: {type: string, description: "Private token from the link fragment."}
+      responses:
+        "200":
+          description: The caller can read the record.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: object
+                    required: [doctype, name]
+                    properties:
+                      doctype: {type: string, description: "Target document type."}
+                      name: {type: string, description: "Target record name."}
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: Guest request. The caller has no session.
+        "404":
+          description: The record is unavailable.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: object
+                    required: [status]
+                    properties:
+                      status: {type: string, const: "unavailable"}
+        "410":
+          description: The link expired or was revoked.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: object
+                    required: [status]
+                    properties:
+                      status: {type: string, const: "gone"}
+
+  /platform_core.api.access.revoke_record_link:
+    post:
+      operationId: revokeRecordLink
+      summary: Revoke a private record link.
+      description: The creator or a caller with current read and share permission can revoke the link.
+      security:
+        - frappeSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [link_id]
+              properties:
+                link_id: {type: string, description: "Link identifier returned by link creation."}
+      responses:
+        "200":
+          description: The link is revoked.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: object
+                    required: [status]
+                    properties:
+                      status: {type: string, const: "revoked"}
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: Guest request. The caller has no session.
+        "404":
+          description: The link is unavailable.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: object
+                    required: [status]
+                    properties:
+                      status: {type: string, const: "unavailable"}
+
+  /platform_core.api.access.request_record_access:
+    post:
+      operationId: requestRecordAccess
+      summary: Request access to a record.
+      description: Use a token or a document type and record name. The same acknowledgement returns without revealing record details or granting access.
+      security:
+        - frappeSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              anyOf:
+                - required: [token]
+                - required: [doctype, name]
+              properties:
+                token: {type: string, description: "Private token from the link fragment."}
+                doctype: {type: string, description: "Target document type."}
+                name: {type: string, description: "Target record name."}
+      responses:
+        "202":
+          description: The request was acknowledged.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: object
+                    required: [status]
+                    properties:
+                      status: {type: string, const: "received"}
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: Guest request. The caller has no session.
+        "429":
+          description: The caller exceeded ten requests per minute.
+
+  /platform_core.api.access.create_file_download_link:
+    post:
+      operationId: createFileDownloadLink
+      summary: Create a temporary download address for a private file (CC-189).
+      description: >-
+        The caller needs read permission on the private file and on the record the file is attached to.
+        The address belongs to the caller, the file and that record. It works for 60 seconds.
+        The server stores nothing. The site key signs the address.
+      security:
+        - frappeSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, maxLength: 140, description: "Name of the File document. The file must be private and attached to a record."}
+      responses:
+        "200":
+          description: The temporary download address was created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: object
+                    required: [path, expires_at, expires_in]
+                    properties:
+                      path: {type: string, description: "Relative address of `download_file` with the signed token in the query."}
+                      expires_at: {type: integer, description: "End time as Unix seconds. At this second the address is closed."}
+                      expires_in: {type: integer, const: 60, description: "Lifetime of the address in seconds."}
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: >-
+            Guest request, unknown file, public file, file without a record, or the caller may not read the record.
+            The answer is the same in every case, so it does not show whether the file exists.
+
+  /platform_core.api.access.download_file:
+    get:
+      operationId: downloadFile
+      summary: Read the file of a temporary download address (CC-189).
+      description: >-
+        Every read checks the signature, the end time, the member, the record of the file and the record permission again.
+        At the end time and later the address cannot be used again. A changed address breaks the signature.
+      security:
+        - frappeSession: []
+      parameters:
+        - name: token
+          in: query
+          required: true
+          description: Signed token from the `path` of `create_file_download_link`.
+          schema: {type: string, maxLength: 1068}
+      responses:
+        "200":
+          description: The file content. The response carries `Cache-Control private, no-store` and `Referrer-Policy no-referrer`.
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: >-
+            The address is changed, expired, made for another member or another site, the file left its record,
+            or the caller may no longer read the record.
+
+  /platform_core.api.file_upload.start_file_upload:
+    post:
+      operationId: startFileUpload
+      summary: Open a resumable chunked file upload bound to an upload identifier.
+      description: |
+        Creates an upload session bound on the server to the active company site, the authenticated
+        session user and the optional target record (`attached_to_doctype` and `attached_to_name`).
+        Public uploads (`is_private=0`) are allowed only for the “System Manager” role.
+        When a target record is given, the caller must hold both read and write permission on that
+        record in the active company site. Returns the upload identifier and the missing chunk indices.
+        The session ends 24 hours (86400 seconds) after it opens. After the end time the server refuses
+        new chunks, and `purge_expired_file_uploads` removes the session and its chunks.
+      security:
+        - frappeSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [file_name, chunk_count, total_size]
+              properties:
+                file_name:
+                  type: string
+                  maxLength: 140
+                  description: Base name of the file being uploaded.
+                chunk_count:
+                  type: integer
+                  minimum: 1
+                  maximum: 1024
+                  description: Total number of ordered chunks expected for this upload.
+                total_size:
+                  type: integer
+                  minimum: 1
+                  description: Exact byte size of the assembled file, within the site maximum file size.
+                is_private:
+                  type: integer
+                  enum: [0, 1]
+                  default: 1
+                  description: Whether the assembled file is private (`1`) or public (`0`).
+                attached_to_doctype:
+                  type: [string, "null"]
+                  maxLength: 140
+                  description: Optional target document type for attaching the assembled file.
+                attached_to_name:
+                  type: [string, "null"]
+                  maxLength: 140
+                  description: Optional target record name for attaching the assembled file.
+      responses:
+        "200":
+          description: Upload session opened.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    $ref: "#/components/schemas/ResumableUploadProgress"
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: Guest request, cross-site request, unauthorized public upload or missing permission on the target record.
+        "417":
+          description: Invalid file name, chunk count or total byte size.
+        "429":
+          description: |
+            Too many requests. A request over a limit gets 429 and runs nothing, so no chunk and no file is written.
+            CC-P199 adds a company limit that all users of the company share.
+            `platform_core.api.file_upload.start_file_upload`: the default company limit is 120 requests per 60 seconds.
+            The counter key is the company site that the site guard verified, never a client field.
+            Each company has its own counter, so one company never uses up another company's share.
+            site_config key `company_request_limits` may set this endpoint's limit by its dotted path.
+            Otherwise `company_request_limit` may change every company limit at once.
+            A company over its limit gets a `Retry-After` header with the seconds until its window ends.
+          headers:
+            Retry-After:
+              description: Seconds until the company may send again.
+              schema:
+                type: integer
+                minimum: 1
+
+  /platform_core.api.file_upload.upload_file_chunk:
+    post:
+      operationId: uploadFileChunk
+      summary: Store one chunk bound to an active resumable upload identifier.
+      description: |
+        Accepts one chunk for `upload_id` at `chunk_index` either as `multipart/form-data` (`file`)
+        or as base64 text in `content`. The server verifies on every chunk that the active company
+        site, the authenticated user and the target record write permission match the upload session.
+        A chunk from another company site or another user is refused and never added to the upload.
+      security:
+        - frappeSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [upload_id, chunk_index, content]
+              properties:
+                upload_id:
+                  type: string
+                  pattern: "^[a-f0-9]{32}$"
+                  description: Upload identifier returned by `start_file_upload`.
+                chunk_index:
+                  type: integer
+                  minimum: 0
+                  description: Zero-based position of this chunk in the assembled file.
+                content:
+                  type: string
+                  description: Base64-encoded bytes of this chunk when sent as JSON.
+          multipart/form-data:
+            schema:
+              type: object
+              required: [upload_id, chunk_index, file]
+              properties:
+                upload_id:
+                  type: string
+                  pattern: "^[a-f0-9]{32}$"
+                  description: Upload identifier returned by `start_file_upload`.
+                chunk_index:
+                  type: integer
+                  minimum: 0
+                  description: Zero-based position of this chunk in the assembled file.
+                file:
+                  type: string
+                  format: binary
+                  description: Binary chunk bytes when sent as multipart form upload.
+      responses:
+        "200":
+          description: Chunk stored and updated upload progress returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    $ref: "#/components/schemas/ResumableUploadProgress"
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: Guest request, upload belongs to another company site or user, or target record access was lost.
+        "417":
+          description: Invalid chunk index, malformed chunk payload, byte size overflow or the upload has expired.
+        "429":
+          description: |
+            Too many requests. A request over a limit gets 429 and runs nothing, so no chunk and no file is written.
+            CC-P199 adds a company limit that all users of the company share.
+            `platform_core.api.file_upload.upload_file_chunk`: the default company limit is 2400 requests per 60 seconds.
+            The counter key is the company site that the site guard verified, never a client field.
+            Each company has its own counter, so one company never uses up another company's share.
+            site_config key `company_request_limits` may set this endpoint's limit by its dotted path.
+            Otherwise `company_request_limit` may change every company limit at once.
+            A company over its limit gets a `Retry-After` header with the seconds until its window ends.
+          headers:
+            Retry-After:
+              description: Seconds until the company may send again.
+              schema:
+                type: integer
+                minimum: 1
+
+  /platform_core.api.file_upload.get_file_upload_status:
+    get:
+      operationId: getFileUploadStatus
+      summary: List received and missing chunk indices for a resumable upload.
+      description: |
+        Returns the ordered indices already received and the missing chunk indices that must be sent
+        again after an interrupted transfer. Only the owner of the upload on the same company site
+        who still holds permission on the target record can inspect the upload status.
+      security:
+        - frappeSession: []
+      parameters:
+        - name: upload_id
+          in: query
+          required: true
+          description: Upload identifier returned by `start_file_upload`.
+          schema:
+            type: string
+            pattern: "^[a-f0-9]{32}$"
+      responses:
+        "200":
+          description: Current upload progress with received and missing chunk indices.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    $ref: "#/components/schemas/ResumableUploadProgress"
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: Guest request, unknown upload identifier, foreign company site or unauthorized user.
+        "417":
+          description: The upload has expired.
+        "429":
+          description: |
+            Too many requests. A request over a limit gets 429 and runs nothing, so no chunk and no file is written.
+            CC-P199 adds a company limit that all users of the company share.
+            `platform_core.api.file_upload.get_file_upload_status`: the default company limit is 600 requests per 60 seconds.
+            The counter key is the company site that the site guard verified, never a client field.
+            Each company has its own counter, so one company never uses up another company's share.
+            site_config key `company_request_limits` may set this endpoint's limit by its dotted path.
+            Otherwise `company_request_limit` may change every company limit at once.
+            A company over its limit gets a `Retry-After` header with the seconds until its window ends.
+          headers:
+            Retry-After:
+              description: Seconds until the company may send again.
+              schema:
+                type: integer
+                minimum: 1
+
+  /platform_core.api.file_upload.complete_file_upload:
+    post:
+      operationId: completeFileUpload
+      summary: Assemble all received chunks in order and save the target File record.
+      description: |
+        Verifies company site, user ownership and target record write permission again, checks that
+        no chunk is missing, concatenates all chunks in index order, verifies the assembled bytes
+        against the file type signature and size rules, writes the final `File` record and deletes
+        the temporary chunk directory.
+      security:
+        - frappeSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [upload_id]
+              properties:
+                upload_id:
+                  type: string
+                  pattern: "^[a-f0-9]{32}$"
+                  description: Upload identifier returned by `start_file_upload`.
+      responses:
+        "200":
+          description: Assembled file verified and saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    $ref: "#/components/schemas/CompletedResumableUpload"
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: Guest request, upload belongs to another company site or user, or target record access was lost.
+        "417":
+          description: One or more chunks are still missing, total byte length mismatches, content type check failed or the upload has expired.
+        "429":
+          description: |
+            Too many requests. A request over a limit gets 429 and runs nothing, so no chunk and no file is written.
+            CC-P199 adds a company limit that all users of the company share.
+            `platform_core.api.file_upload.complete_file_upload`: the default company limit is 120 requests per 60 seconds.
+            The counter key is the company site that the site guard verified, never a client field.
+            Each company has its own counter, so one company never uses up another company's share.
+            site_config key `company_request_limits` may set this endpoint's limit by its dotted path.
+            Otherwise `company_request_limit` may change every company limit at once.
+            A company over its limit gets a `Retry-After` header with the seconds until its window ends.
+          headers:
+            Retry-After:
+              description: Seconds until the company may send again.
+              schema:
+                type: integer
+                minimum: 1
+
+  /platform_core.api.file_upload.purge_expired_file_uploads:
+    post:
+      operationId: purgeExpiredFileUploads
+      summary: Remove expired resumable upload sessions and their chunks on the active company site.
+      description: |
+        Every upload session ends 24 hours (86400 seconds) after `start_file_upload` opens it.
+        After the end time the server refuses new chunks, status checks and completion with 417.
+        A “System Manager” starts this cleanup by hand. No scheduled job runs it. The cleanup removes
+        every expired session of the active company site with all of its chunks and leaves sessions
+        that have not expired untouched. Uploads of other company sites are never read or removed.
+        Calling it again removes nothing more, so the call is safe to repeat without a key.
+      security:
+        - frappeSession: []
+      responses:
+        "200":
+          description: Expired upload sessions removed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    $ref: "#/components/schemas/PurgedResumableUploads"
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: Guest request, cross-site request or caller without the “System Manager” role.
+
+  /platform_core.api.panel_upload.upload_scanned_file:
+    post:
+      operationId: uploadScannedFile
+      summary: Save one panel upload only after the virus scanner reports it clean (CC-P354).
+      description: |
+        A signed-in panel account (Website User) or desk user sends one file. The server runs the same
+        access, size and content type checks as every other upload. The bytes then wait in a quarantine
+        folder outside every download path, and no `File` record exists while the scan runs, so nobody
+        can download the file. The site's virus scanner (a ClamAV daemon, `INSTREAM` over TCP) reads the
+        held file. Only a clean answer saves the `File` record. An infected file is deleted and one
+        `PLT Upload Incident` record is opened for the System Manager. When no scanner is configured,
+        the scanner cannot be reached, does not answer within `upload_scanner_timeout` seconds or gives
+        an unknown answer, the file is deleted and the upload is refused with 503.
+      security:
+        - frappeSession: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: The file to scan and save.
+                is_private:
+                  type: integer
+                  enum: [0, 1]
+                  default: 1
+                  description: 1 saves a private file. Only a System Manager may send 0.
+                attached_to_doctype:
+                  type: string
+                  description: Document type of the record that receives the file. Send it together with `attached_to_name`.
+                attached_to_name:
+                  type: string
+                  description: Name of the record that receives the file. The caller needs read and write access to it.
+      responses:
+        "200":
+          description: The scanner reported the file clean and the `File` record was saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    $ref: "#/components/schemas/CompletedResumableUpload"
+        "401":
+          $ref: "#/components/responses/SessionExpired"
+        "403":
+          description: Guest request, cross-site request, public file by a non System Manager or no write access to the target record.
+        "417":
+          description: Missing file, invalid file name, size outside the limit or content that does not match the file type.
+        "422":
+          description: The scanner found a virus. The file was deleted and a `PLT Upload Incident` record was opened.
+        "503":
+          description: No scanner is configured, or the scanner did not answer. The file was deleted and not saved.
+
+x-replaced-endpoints:
+  description: |
+    The engine puts its own function in place of four Frappe endpoints: the two search endpoints, link validation
+    and the room check of the realtime server.
+    The addresses do not change. The client uses the same address and the same inputs.
+    The changed behaviour is below. This is a behaviour change of an existing endpoint.
+  endpoints:
+    - path: /api/method/frappe.desk.search.search_link
+      replaced_by: platform_core.access.link_search.search_link
+      methods: [GET, POST]
+    - path: /api/method/frappe.desk.search.search_widget
+      replaced_by: platform_core.access.link_search.search_widget
+      methods: [GET, POST]
+    - path: /api/method/frappe.client.validate_link_and_fetch
+      replaced_by: platform_core.access.link_search.validate_link_and_fetch
+      methods: [GET, POST]
+    - path: /api/method/frappe.realtime.has_permission
+      replaced_by: platform_core.access.realtime.has_permission
+      methods: [GET]
+  behaviour:
+    - The caller must have `select` or `read` permission on the searched document type. Otherwise the endpoint returns 403.
+    - Frappe's standard search does not change. The result passes through the list rule and the field level.
+    - On a governed document type only Frappe's standard search runs. Every custom search function returns 403.
+    - A custom search function comes through the `query` input or through the `standard_queries` hook. Both follow the same rule.
+    - There is no allow list. Whether a search function reads with permissions cannot be verified from its code.
+    - This denial is for all users. There is no exception, not for the “System Manager” role and not for the “Administrator” user.
+    - On a document type that is not governed, a custom search runs with Frappe's usual behaviour.
+    - An unknown input name is rejected. The wrappers accept every input of the Frappe function they replace. A test compares the two.
+    - "`search_link` keeps the browser cache header of Frappe's endpoint: 60 seconds."
+    - "Not covered: `frappe.contacts.doctype.address.address.address_query` calls the search from Python for the “Address” type. It matters only if “Address” is governed and an app also sets a `standard_queries` function for it."
+
+x-hooks:
+  description: Hooks the engine writes in `hooks.py` for other modules.
+  hooks:
+    - name: ai_write_closed_doctypes
+      shape: '["PLT Access Rule"]'
+      description: |
+        The AI layer reads this hook. The engine lists the “PLT Access Rule” document type in it (O-28).
+        The generic write tools cannot change this type. For example `create_document` and `update_document` are refused.
+        A rule changes only through the engine's own tools: `propose_access_rule` and `propose_access_rule_change`.
+    - name: ai_tools
+      shape: '["platform_core.access.ai_tools.declare"]'
+      description: Declares the four AI tools listed in `x-ai-tools`.
+  removed:
+    - name: access_rule_report_scopes
+      description: |
+        Removed. It let an app declare what a script report reads, together with a static check of the
+        report code. Reviews found ways around the check, and such a check can never be complete.
+        Declaring this hook has no effect.
+    - name: access_rule_aware_reports
+      description: |
+        Removed. It let an app name a script report as reading with permissions, backed by the same
+        static check. Declaring this hook has no effect.
+    - name: access_rule_allowed_queries
+      description: |
+        Removed. It let an app allow a custom link search function on a governed document type,
+        with the same static check. Declaring this hook has no effect.
+
+x-report-rules:
+  description: |
+    The report endpoints are Frappe's own endpoints. The engine extends the Report record.
+    The rules below apply while the site has at least one governed document type.
+  rules:
+    - A list report (“Report Builder”) runs. Its data passes the record rules and the field levels.
+    - A query report (“Query Report”) runs only for the “System Manager” role. Everyone else gets 403.
+    - A script report (“Script Report”) runs only for the “System Manager” role. Everyone else gets 403.
+    - What the SQL of a query report or the code of a script report reads cannot be verified. No declaration opens such a report.
+    - The gate decides on the report Frappe really runs. Frappe follows `reference_report` only for a report of type “Custom Report”, and so does the gate. A report of another type is judged by its own type, also when that field still holds an old value.
+    - "A custom report whose references form a loop: running it, exporting it and reading its script return 403 for every user. Frappe follows the references before it asks the gate. So the engine follows the chain itself as soon as Frappe loads the second report of a chain, keeps a list of the reports it has seen, and refuses at the first repeat. The length of the loop does not matter. Without this the request would end in a server error."
+    - "A custom report whose reference cannot be found: running it and exporting it return 404 for every user. This is Frappe's own answer for the missing report, given before any data is read."
+    - "A report with a loop or a missing reference can still be opened and saved, so that an administrator can repair it."
+    - "The gate function itself (`report_guard`, Prepared Report, Auto Email Report) refuses both cases with a permission error. On a site with a governed document type such a report also counts as touching governed data."
+    - For a report that touches governed data the prepared report (“Prepared Report”) is closed. Creating one, reading a stored result, downloading its file alone or in a ZIP, and converting it to CSV are refused.
+    - A prepared report queued before a rule existed is refused when its job starts, before any report code runs. This holds for list, query and script reports. The record ends in status Error and no file is written.
+    - A scheduled email report (“Auto Email Report”) that touches governed data is switched off for everyone, the “System Manager” role and the “Administrator” user included.
+    - Such a record cannot be created and an existing one cannot be enabled. Saving returns 403.
+    - Such a record cannot be downloaded or sent, by hand or by the scheduler. The scheduler works as “Administrator”; that session opens nothing here.
+    - An existing “Auto Email Report” record can still be saved while it stays switched off, and it can be deleted.
+    - After install and after migrate the engine switches off (`enabled = 0`) every enabled “Auto Email Report” that touches governed data.
+    - "The engine does not switch the session user. On data that is not governed Frappe's own behaviour applies: a list report is read with the user named on the record, a query report or script report runs as the session user. In a scheduled run that session user is “Administrator”."
+    - When the site has no governed document type, the gate checks only the field levels of the report's own document type.
+  exemptions:
+    - The “System Manager” role is exempt from the query report and script report rule by design. A site needs someone who can run these reports, and this role already manages the rules. The role is not exempt from the prepared report closure, from the “Auto Email Report” closure, from the link search rule or from record rules.
+    - The “Administrator” user is exempt from record rules and from the report gate. Frappe never asks permission hooks for this user. The user is not exempt from the prepared report closure, from the “Auto Email Report” closure or from the link search rule.
+
+x-ai-tools:
+  description: |
+    The engine declares four AI tools through the `ai_tools` hook.
+    The declaration format is in the `x-ai-tools-hook` section of the file `platform_core-ai.openapi.yaml`.
+    The layer adds the app name to the start of the tool name. For example it becomes `platform_core_list_access_rules`.
+    The declaration function is `platform_core.access.ai_tools.declare`.
+
+    The tools take only structured fields. No tool takes SQL text or a raw condition.
+    The input models reject an unknown field. The filter rows pass the same validation as the rule record.
+    The writing tools do not change the record. The tool opens a proposal. A human approves the preview.
+  tools:
+    - name: list_access_rules
+      kind: read
+      roles: [System Manager]
+      description: |
+        It lists the access rules. The inputs are `document_type`, `role` and `include_inactive`.
+        The caller must have read permission on the “PLT Access Rule” type. At most 200 rules return.
+    - name: explain_access
+      kind: read
+      description: |
+        It explains why a user can or cannot do an operation on a record.
+        Its behaviour is the same as the `explain_permission` endpoint. An ordinary user asks only about themselves
+        and sees a single denial reason. The rule detail returns only to the “System Manager” role.
+    - name: propose_access_rule
+      kind: write
+      destructive: true
+      roles: [System Manager]
+      description: |
+        It proposes a new rule. The inputs are the fields in the `AccessRule` schema. The `filters` field
+        is a list of `{field, operator, value}` rows.
+        The preview returns the summary, the field changes and the roles that will lose access.
+        When the first rule is written for a document type, the roles that have no rule lose access.
+        This is why the tool carries the `destructive` flag.
+        The `target_version` value of the preview is a digest of all the rules of that document type.
+        If another rule changes before the approval, the layer rejects the approval.
+    - name: propose_access_rule_change
+      kind: write
+      destructive: true
+      versioned: true
+      roles: [System Manager]
+      description: |
+        It proposes a change to a saved rule. Turning a rule off is also done with this tool.
+        The input is the `name` value of the rule and the fields to change. A field that is not given does not change.
+        The preview returns `target_name` and `target_version`. `target_version` is the `modified` value of the record.
+        The layer compares the version again just before it executes.
+        Narrowing a rule removes access. This is why the tool carries the `destructive` flag.
+
+components:
+  responses:
+    SessionExpired:
+      description: The session cookie refers to a missing or expired session. Sign in again.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [exc_type]
+            properties:
+              session_expired:
+                type: integer
+                const: 1
+                description: Present when Frappe cannot restore the session. Absent for the identity idle timeout.
+              exc_type:
+                type: string
+                const: SessionExpired
+          examples:
+            missingSession:
+              value:
+                session_expired: 1
+                exc_type: SessionExpired
+            idleTimeout:
+              value:
+                exc_type: SessionExpired
+  securitySchemes:
+    frappeSession:
+      type: apiKey
+      in: cookie
+      name: sid
+      description: The Frappe session cookie. A POST request also needs the `X-Frappe-CSRF-Token` header.
+
+  schemas:
+    PermissionLogRow:
+      type: object
+      additionalProperties: false
+      required: [name, changed_at, changed_by, for_doctype, for_document, reference_type, reference, status, changes]
+      properties:
+        name: {type: string}
+        changed_at: {type: string, description: The time of the change in the site's time zone.}
+        changed_by: {type: [string, "null"], description: The user who made the change.}
+        for_doctype: {type: string, description: The document type the change is about.}
+        for_document: {type: string, description: The record the change is about.}
+        reference_type: {type: [string, "null"], description: The type of the changed record, if it differs.}
+        reference: {type: [string, "null"], description: The changed record, if it differs.}
+        status: {type: string, enum: [Added, Updated, Removed]}
+        changes:
+          type: object
+          description: The changed fields, as `from` and `to` values.
+    AIActionLogRow:
+      type: object
+      additionalProperties: false
+      required: [name, created_at, user, stage, tool, tool_class, target_doctype, target_name, decision, deny_reason, approval_state, result, version, ip]
+      properties:
+        name: {type: string}
+        created_at: {type: string, description: The time of the step in the site's time zone.}
+        user: {type: [string, "null"], description: The user the AI acted for.}
+        stage: {type: string, enum: [call, preview, approve, reject, execute, resolve, revert, auth]}
+        tool: {type: [string, "null"], description: The AI tool that was called.}
+        tool_class: {type: [string, "null"], enum: [definition, read, write, flow, admin, app, null]}
+        target_doctype: {type: [string, "null"], description: The document type the step is about.}
+        target_name: {type: [string, "null"], description: The record the step is about.}
+        decision: {type: string, enum: [allowed, denied, error]}
+        deny_reason: {type: [string, "null"], description: The reason code of a denial.}
+        approval_state: {type: [string, "null"], description: The approval state of the proposal.}
+        result: {type: [string, "null"], enum: [unknown, succeeded, failed, null]}
+        version:
+          type: [string, "null"]
+          description: The Version record of the change, when the step changed a record.
+        ip: {type: [string, "null"], description: The IP address of the request.}
+    AuditRecordRow:
+      type: object
+      additionalProperties: false
+      required: [record_type, name, created_at, user, reference_doctype, reference_name, action, status, details, ip_address]
+      properties:
+        record_type: {type: string, enum: [Activity Log, Access Log, Version]}
+        name: {type: string, description: The name of the audit record.}
+        created_at: {type: string, description: The time of the record in the site's time zone.}
+        user: {type: [string, "null"], description: The user the record is about. For a Version, the user who made the change.}
+        reference_doctype: {type: [string, "null"], description: The document type the record is about.}
+        reference_name: {type: [string, "null"], description: The record the audit row is about.}
+        action:
+          type: [string, "null"]
+          description: |
+            “Activity Log”: the operation, for example `Login`. “Access Log”: the method or
+            the file type. “Version”: always `changed`.
+        status: {type: [string, "null"], description: “Activity Log” only. For example `Success` or `Failed`.}
+        details:
+          type: [string, "null"]
+          description: |
+            “Activity Log”: the subject. “Access Log”: the report name. The page content
+            and the filters of an “Access Log” row are left out, because they can carry report rows.
+            “Version”: the changed field names, separated by a comma. Values are left out.
+        ip_address: {type: [string, "null"], description: “Activity Log” only. The IP address of the request.}
+    RolePermissionRow:
+      type: object
+      description: A permission row. Each right is 0 or 1.
+      required: [role, permlevel, if_owner]
+      properties:
+        role: {type: string}
+        permlevel: {type: integer, minimum: 0, maximum: 9}
+        if_owner: {type: integer, enum: [0, 1]}
+      additionalProperties: {type: integer, enum: [0, 1]}
+    Scope:
+      type: string
+      enum: [own, team, department, company, all]
+      description: |
+        The set of records that the rule selects for the user.
+        `own` is the user's own records. `team` is the records of the user and of
+        the employees linked to the user through the `reports_to` chain. `department` is
+        the records in the user's department and its sub-departments. `company` is
+        the records in the user's company. `all` is all records.
+
+    Explanation:
+      type: object
+      required: [doctype, name, ptype, user, allowed, reason, governed, layers, rules]
+      properties:
+        doctype: {type: string}
+        name: {type: string}
+        ptype: {type: string, enum: [read, write, create, delete, submit, cancel]}
+        user: {type: string, description: The user whose permission is asked.}
+        allowed:
+          type: boolean
+          description: Frappe's final decision. All layers go into this decision.
+        reason:
+          type: string
+          enum:
+            - allowed
+            - allowed_by_share
+            - no_role_permission
+            - no_matching_rule
+            - user_permission
+            - not_permitted_or_missing
+          description: |
+            `allowed`: The role permission exists and a rule selects the record.
+            `allowed_by_share`: The record is shared with the user. The share overrides the rule.
+            `no_role_permission`: The role has no permission for this operation. Only “System Manager” sees it.
+            `no_matching_rule`: The document type is governed and no rule selects the record. Only “System Manager” sees it.
+            `user_permission`: Frappe's user permission record blocks it. Only “System Manager” sees it.
+            `not_permitted_or_missing`: The only denial reason that returns to an ordinary user.
+        governed:
+          type: boolean
+          description: The document type has at least one active rule.
+        layers:
+          type: object
+          required: [role, access_rule, share]
+          properties:
+            role:
+              type: boolean
+              description: The role permission opens this operation.
+            access_rule:
+              type: boolean
+              description: The engine's decision. It returns true when the document type is not governed.
+            share:
+              type: boolean
+              description: The record is shared with the user for this operation.
+        rules:
+          type: array
+          description: |
+            The active rules of the document type, in `priority` order.
+            It returns filled only to the “System Manager” role.
+          items:
+            type: object
+            required: [name, title, role, scope, applies, matches]
+            properties:
+              name: {type: string, description: Name of the rule record.}
+              title: {type: string}
+              role: {type: string}
+              scope: {$ref: "#/components/schemas/Scope"}
+              applies:
+                type: boolean
+                description: The user has the role and the rule covers this operation.
+              matches:
+                type: boolean
+                description: The rule selects this record. It returns false when `applies` is false.
+
+    AccessSummary:
+      type: object
+      required: [doctype, governed, operations]
+      properties:
+        doctype: {type: string}
+        governed:
+          type: boolean
+          description: The document type has at least one active rule.
+        operations:
+          type: object
+          description: For each operation, the scopes of the rules that match the session owner.
+          required: [read, write, create, delete, submit, cancel]
+          additionalProperties: false
+          properties:
+            read: {type: array, uniqueItems: true, items: {$ref: "#/components/schemas/Scope"}}
+            write: {type: array, uniqueItems: true, items: {$ref: "#/components/schemas/Scope"}}
+            create: {type: array, uniqueItems: true, items: {$ref: "#/components/schemas/Scope"}}
+            delete: {type: array, uniqueItems: true, items: {$ref: "#/components/schemas/Scope"}}
+            submit: {type: array, uniqueItems: true, items: {$ref: "#/components/schemas/Scope"}}
+            cancel: {type: array, uniqueItems: true, items: {$ref: "#/components/schemas/Scope"}}
+
+    PLTAccessRule:
+      type: object
+      description: |
+        The “PLT Access Rule” record. The record is managed from the `/api/v2/document/PLT Access Rule` endpoint.
+        Only the “System Manager” role reads and writes the record.
+        When a rule is saved, its effect starts on the next request.
+
+        When the first rule is written for a document type, the roles that have no rule
+        lose access to that type. The response lists these roles in a warning message.
+      required: [title, document_type, role, scope]
+      properties:
+        name: {type: string, readOnly: true, description: Name of the record. The server generates it.}
+        title: {type: string, maxLength: 140, description: Short name of the rule.}
+        is_active: {type: integer, enum: [0, 1], default: 1, description: "Is the rule active?"}
+        document_type:
+          type: string
+          description: |
+            The document type that the rule narrows. A child table, a single-record type, a virtual type
+            and the types that hold the permission system are not accepted.
+        role: {type: string, description: The role that the rule applies to.}
+        scope: {$ref: "#/components/schemas/Scope"}
+        match_field:
+          type: [string, "null"]
+          description: |
+            The field that links the record to the user. It is required when the scope is not `all`.
+            `owner` points to the user. `name` points to the record itself.
+            A link field points to its target type. The target can be a user, an employee,
+            a department or a company. A target that does not fit the scope is rejected.
+        filters:
+          type: [string, "null"]
+          description: |
+            The JSON text of the extra conditions. Each row is `[field, operator, value]`.
+            The operators are `=`, `!=`, `in` and `not in`. All of the conditions must hold.
+            The value is a constant or one of these variables: `$user`,
+            `$user.employee`, `$user.department`, `$user.company`.
+          examples:
+            - '[["status", "=", "Open"], ["company", "=", "$user.company"]]'
+        allow_read: {type: integer, enum: [0, 1], default: 0}
+        allow_write: {type: integer, enum: [0, 1], default: 0}
+        allow_create: {type: integer, enum: [0, 1], default: 0}
+        allow_delete: {type: integer, enum: [0, 1], default: 0}
+        allow_submit: {type: integer, enum: [0, 1], default: 0}
+        allow_cancel: {type: integer, enum: [0, 1], default: 0}
+        priority:
+          type: integer
+          default: 0
+          description: The order in the explanation endpoint. A smaller number comes first. It does not change the result.
+        description: {type: [string, "null"], description: Why the rule exists.}
+
+    ResumableUploadProgress:
+      type: object
+      required: [upload_id, chunk_count, received_chunks, missing_chunks, complete]
+      properties:
+        upload_id:
+          type: string
+          pattern: "^[a-f0-9]{32}$"
+          description: Server-assigned upload identifier scoped to one company site and owner.
+        chunk_count:
+          type: integer
+          minimum: 1
+          description: Total expected chunk count.
+        received_chunks:
+          type: array
+          items: {type: integer, minimum: 0}
+          description: Sorted zero-based indices of chunks already stored for this upload.
+        missing_chunks:
+          type: array
+          items: {type: integer, minimum: 0}
+          description: Sorted zero-based indices of chunks still missing and requested for retransmission.
+        complete:
+          type: boolean
+          description: True when every expected chunk has been received.
+
+    PurgedResumableUploads:
+      type: object
+      required: [removed_uploads, removed_chunks]
+      properties:
+        removed_uploads:
+          type: array
+          items:
+            type: string
+            pattern: "^[a-f0-9]{32}$"
+          description: Sorted identifiers of the expired upload sessions removed in this run.
+        removed_chunks:
+          type: integer
+          minimum: 0
+          description: Number of stored chunk files removed with those sessions.
+
+    CompletedResumableUpload:
+      type: object
+      required: [upload_id, file_id, file_name, file_url, file_size, content_hash, is_private]
+      properties:
+        upload_id:
+          type: string
+          pattern: "^[a-f0-9]{32}$"
+          description: Completed upload identifier.
+        file_id:
+          type: string
+          description: Name of the created `File` document.
+        file_name:
+          type: string
+          description: Stored base name of the file.
+        file_url:
+          type: string
+          description: Site-relative URL of the saved file.
+        file_size:
+          type: integer
+          minimum: 1
+          description: Byte size of the assembled file.
+        content_hash:
+          type: string
+          description: SHA-256 hex digest of the assembled file bytes.
+        is_private:
+          type: boolean
+          description: Whether the saved file is private.
+        attached_to_doctype:
+          type: [string, "null"]
+          description: Target document type when attached to a record.
+        attached_to_name:
+          type: [string, "null"]
+          description: Target record name when attached to a record.
+
+    ExportedAuditEvent:
+      type: object
+      description: One exported audit history record linked into the site's SHA-256 hash chain (CC-P227).
+      required: [doctype, name, creation, sequence, previous_digest, digest]
+      additionalProperties: true
+      properties:
+        doctype:
+          type: string
+          maxLength: 140
+          description: Audit history document type of the record.
+        name:
+          type: string
+          maxLength: 140
+          description: Record identifier within the document type.
+        creation:
+          type: string
+          description: Record creation timestamp as stored on the site.
+        sequence:
+          type: integer
+          minimum: 1
+          description: Monotonic 1-based position of the record in the site's exported audit stream.
+        previous_digest:
+          type: string
+          pattern: "^[a-f0-9]{64}$"
+          description: SHA-256 digest of the preceding exported event, or 64 hex zeros for sequence 1.
+        digest:
+          type: string
+          pattern: "^[a-f0-9]{64}$"
+          description: SHA-256 digest computed over the canonical JSON of the event excluding `digest`.
+
+    AuditChainBreakLocation:
+      type: object
+      description: Location and cause of the first detected break in an exported audit hash chain.
+      required: [index, sequence, doctype, name, reason, expected_digest, actual_digest]
+      additionalProperties: false
+      properties:
+        index:
+          type: integer
+          minimum: 0
+          description: Zero-based position of the broken record in the verified sequence.
+        sequence:
+          type: integer
+          minimum: 1
+          description: Expected 1-based sequence number at the broken position.
+        doctype:
+          type: [string, "null"]
+          description: Audit document type at the broken position when readable.
+        name:
+          type: [string, "null"]
+          description: Record identifier at the broken position when readable.
+        reason:
+          type: string
+          enum:
+            - malformed_record
+            - chain_truncated
+            - sequence_mismatch
+            - previous_digest_mismatch
+            - digest_mismatch
+            - record_missing
+            - chain_order_mismatch
+            - record_modified
+          description: Machine-readable code identifying why the chain broke.
+        expected_digest:
+          type: [string, "null"]
+          description: Expected SHA-256 digest at the broken step when computable.
+        actual_digest:
+          type: [string, "null"]
+          description: Observed SHA-256 digest at the broken step when present.
+
+    AuditChainVerificationReport:
+      type: object
+      description: Verification summary of an exported audit hash chain (CC-P227).
+      required: [valid, checked, head_digest, broken_at]
+      additionalProperties: false
+      properties:
+        valid:
+          type: boolean
+          description: True when every verified link in the audit chain is intact.
+        checked:
+          type: integer
+          minimum: 0
+          description: Number of valid linked records verified before completion or the first break.
+        head_digest:
+          type: string
+          pattern: "^[a-f0-9]{64}$"
+          description: SHA-256 digest of the last valid event, or 64 hex zeros when no event was checked.
+        broken_at:
+          oneOf:
+            - $ref: "#/components/schemas/AuditChainBreakLocation"
+            - type: "null"
+          description: Details of the first broken link when `valid` is false, otherwise null.
