@@ -1,1 +1,0 @@
-var e=`Tenant Settings`,t=`Tenant Branding`;export{e as n,t};
