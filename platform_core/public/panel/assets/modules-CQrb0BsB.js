@@ -1,1 +1,0 @@
-export{t as createShellModuleEnvironment,n as withModuleLocale}from"./shell-data-CZBJI2JG.js";

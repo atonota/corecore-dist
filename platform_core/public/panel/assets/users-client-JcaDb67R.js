@@ -1,0 +1,1 @@
+export{r as createUserAdminClient}from"./people-pages-Cg_5EhtJ.js";

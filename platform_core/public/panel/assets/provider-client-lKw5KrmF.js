@@ -1,1 +1,0 @@
-export{z as createProviderClient}from"./module-shared--Tqj6qMQ.js";

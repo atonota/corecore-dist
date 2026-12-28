@@ -1,1 +1,0 @@
-export{i as createDataTransferClient}from"./module-shared--Tqj6qMQ.js";
