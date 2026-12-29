@@ -1,1 +1,0 @@
-var e={home:()=>`/`,assistant:()=>`/asistan`,collection:(e,t,n)=>`/${encodeURIComponent(e)}/${encodeURIComponent(t)}${n&&n!==`table`?`?gorunum=${n}`:``}`,record:(e,t,n)=>`/${encodeURIComponent(e)}/${encodeURIComponent(t)}/${encodeURIComponent(n)}`,agent:e=>`/ajanlar/${encodeURIComponent(e)}`};export{e as t};

@@ -1,0 +1,1 @@
+export{t as createIdentityClient}from"./people-pages-D8D2Lext.js";

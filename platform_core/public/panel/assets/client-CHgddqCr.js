@@ -1,1 +1,0 @@
-export{t as createIdentityClient}from"./people-pages-DFoZuhtJ.js";

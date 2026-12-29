@@ -1,0 +1,1 @@
+export{r as createUserAdminClient}from"./people-pages-D8D2Lext.js";

@@ -1,0 +1,1 @@
+export{i as createDataTransferClient}from"./module-shared-Dy74b9sX.js";

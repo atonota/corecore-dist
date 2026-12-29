@@ -1,0 +1,1 @@
+export{i as BrandingPage,a as GeneralPage}from"./account-pages-BO8onfdZ.js";
