@@ -1,0 +1,279 @@
+{% extends "templates/web.html" %}
+
+{% block title %}{{ title | e }}{% endblock %}
+
+{% block style %}
+<style>
+  .idpass-app-settings {
+    --ias-font: "Outfit", system-ui, sans-serif;
+    --ias-text: #1c2430;
+    --ias-muted: #4f5b6b;
+    --ias-surface: #f4f6f9;
+    --ias-accent: #1f5fae;
+    --ias-accent-text: #ffffff;
+    --ias-error: #a1261c;
+    --ias-field-line: #8a95a5;
+    --ias-focus: #1f5fae;
+    --ias-radius: 8px;
+    --ias-gap: 16px;
+    --ias-gap-small: 8px;
+    --ias-touch: 44px;
+    --ias-size-body: max(16px, 1rem);
+    --ias-size-small: max(14px, 0.875rem);
+    --ias-size-title: max(24px, 1.5rem);
+    font-family: var(--ias-font);
+    font-size: var(--ias-size-body);
+    color: var(--ias-text);
+    max-width: 720px;
+    overflow-wrap: anywhere;
+    margin: 0 auto;
+    padding: var(--ias-gap);
+  }
+  .idpass-app-settings h1 { font-size: var(--ias-size-title); margin: 0 0 var(--ias-gap); }
+  .idpass-app-settings h2 { font-size: var(--ias-size-body); margin: var(--ias-gap) 0 var(--ias-gap-small); }
+  .idpass-app-settings form { display: grid; gap: var(--ias-gap); background: var(--ias-surface); border-radius: var(--ias-radius); padding: var(--ias-gap); }
+  .idpass-app-settings fieldset { min-width: 0; border: 0; margin: 0; padding: 0; display: grid; gap: var(--ias-gap-small); }
+  .idpass-app-settings .ias-choice { display: flex; align-items: center; gap: var(--ias-gap-small); min-height: var(--ias-touch); }
+  .idpass-app-settings input[type="url"] { min-width: 0; font: inherit; min-height: var(--ias-touch); padding: 0 var(--ias-gap-small); border: 1px solid var(--ias-field-line); border-radius: var(--ias-radius); width: 100%; box-sizing: border-box; }
+  .idpass-app-settings input[aria-invalid="true"] { border-color: var(--ias-error); }
+  .idpass-app-settings .ias-unsaved { margin: 0; font-weight: 600; }
+  .idpass-app-settings button { --ias-focus: var(--ias-accent-text); font: inherit; min-height: var(--ias-touch); padding: 0 var(--ias-gap); border: 0; border-radius: var(--ias-radius); background: var(--ias-accent); color: var(--ias-accent-text); justify-self: start; }
+  .idpass-app-settings button:disabled { opacity: 0.6; }
+  .idpass-app-settings .ias-error { color: var(--ias-error); }
+  .idpass-app-settings .ias-error:empty { display: none; }
+  .idpass-app-settings .ias-live { margin: 0; }
+  .idpass-app-settings .ias-live:empty { margin-top: calc(-1 * var(--ias-gap)); }
+  .idpass-app-settings .ias-notice { margin: 0 0 var(--ias-gap); padding: var(--ias-gap); border-radius: var(--ias-radius); background: var(--ias-surface); font-weight: 600; }
+  .idpass-app-settings ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--ias-gap-small); }
+  .idpass-app-settings li { padding: var(--ias-gap-small) 0; min-width: 0; }
+  .idpass-app-settings a { max-width: 100%; color: var(--ias-accent); display: inline-flex; align-items: center; min-height: var(--ias-touch); }
+  .idpass-app-settings .ias-code { font-family: ui-monospace, monospace; font-size: var(--ias-size-small); overflow-wrap: anywhere; }
+  .idpass-app-settings .ias-muted { color: var(--ias-muted); font-size: var(--ias-size-small); }
+  .idpass-app-settings section > .ias-muted { margin-top: var(--ias-gap-small); }
+  /* Focus: no surrounding ring. Tab turns on a bottom line, a pointer turns it off. */
+  .idpass-app-settings :focus { outline: none; }
+  .idpass-app-settings[data-focus-mode="on"] :focus-visible,
+  .idpass-app-settings[data-focus-mode="on"] .ias-choice:has(input:focus-visible) { box-shadow: inset 0 -3px 0 var(--ias-focus); }
+  @media (forced-colors: active) {
+    .idpass-app-settings[data-focus-mode="on"] :focus-visible { box-shadow: none; outline: 2px solid CanvasText; }
+    .idpass-app-settings[data-focus-mode="on"] .ias-choice:has(input:focus-visible) { box-shadow: none; }
+  }
+</style>
+{% endblock %}
+
+{% block page_content %}
+<main class="idpass-app-settings" data-focus-mode="off">
+  <h1>{{ title | e }}</h1>
+
+  {% if application %}
+  <section>
+    <h2>{{ application.application_name | e }}</h2>
+    <div class="ias-muted">Uygulama numarası</div>
+    <div class="ias-code">{{ application.client_id | e }}</div>
+    <div class="ias-muted">Kurum</div>
+    <div>{{ application.organization | e }}</div>
+    <div class="ias-muted">Kayıtlı ortam</div>
+    <div>{% if application.environment == "live" %}Canlı{% else %}Deneme{% endif %}</div>
+  </section>
+
+  <section>
+    <h2>Kayıtlı dönüş adresleri</h2>
+    {% if application.redirect_uris %}
+    <ul>
+      {% for uri in application.redirect_uris %}
+      <li class="ias-code">{{ uri | e }}</li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="ias-muted">Bu uygulamada henüz dönüş adresi yok. Canlı ortam için bir adres girin.</p>
+    {% endif %}
+  </section>
+
+  {% if disabled %}
+  <p>Bu uygulama kapalı. Ayarları değiştirilemez.</p>
+  {% elif not can_edit %}
+  <p>Bu uygulamanın ayarlarını değiştirme yetkiniz yok.</p>
+  {% else %}
+  <form id="ia-settings" method="post" action="{{ set_url | e }}" data-csrf="{{ csrf_token | e }}">
+    <input type="hidden" name="client_id" value="{{ application.client_id | e }}">
+    <fieldset>
+      <legend>Ortam</legend>
+      <label class="ias-choice">
+        <input type="radio" name="environment" value="test"{% if application.environment == "test" %} checked{% else %} disabled{% endif %}>
+        Deneme
+      </label>
+      <label class="ias-choice">
+        <input type="radio" name="environment" value="live"{% if application.environment == "live" %} checked{% endif %}>
+        Canlı
+      </label>
+      {% if application.environment == "live" %}
+      <p class="ias-muted">Canlı uygulama deneme ortamına geri alınamaz.</p>
+      {% endif %}
+    </fieldset>
+    <label for="ias-redirect">Yeni dönüş adresi</label>
+    <input id="ias-redirect" type="url" name="redirect_uri" aria-describedby="ias-form-error ias-redirect-hint" maxlength="2048" autocomplete="off" inputmode="url" placeholder="https://">
+    <p class="ias-muted" id="ias-redirect-hint">Tam bir HTTPS adresi yazın. Bu alanı boş bırakabilirsiniz.</p>
+    <p class="ias-error" id="ias-form-error" role="alert"></p>
+    <button type="submit">Ayarları kaydet</button>
+    <p class="ias-live" id="ias-form-status" role="status"></p>
+  </form>
+  {% endif %}
+  {% elif applications %}
+  <p>Ayarlarını değiştirmek istediğiniz uygulamayı seçin.</p>
+  <ul>
+    {% for app in applications %}
+    <li>
+      <a href="{{ settings_route | e }}?client_id={{ app.client_id | urlencode | e }}">{{ app.application_name | e }}</a>
+      <div class="ias-muted">{{ app.organization | e }}{% if app.disabled %} (Kapalı){% endif %}</div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p>Henüz bir uygulamanız yok.</p>
+  {% endif %}
+</main>
+{% endblock %}
+
+{% block script %}
+<script>
+(function () {
+  var root = document.querySelector(".idpass-app-settings");
+  if (!root) return;
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Tab") root.dataset.focusMode = "on";
+  });
+  document.addEventListener("pointerdown", function () { root.dataset.focusMode = "off"; });
+  document.addEventListener("touchstart", function () { root.dataset.focusMode = "off"; }, { passive: true });
+
+  var form = document.getElementById("ia-settings");
+  if (!form) return;
+  var errorBox = document.getElementById("ias-form-error");
+  var address = document.getElementById("ias-redirect");
+  var clientId = form.elements.client_id.value;
+  var MARK = "idpass-app-settings-saved";
+  var DRAFT = "idpass-app-settings-draft";
+  var status = document.getElementById("ias-form-status");
+  var SENDING = "Ayarlar kaydediliyor.";
+  var SAVED = {
+    test: "Ayarları kaydettik. Uygulama deneme ortamında.",
+    live: "Ayarları kaydettik. Uygulama canlı ortamda."
+  };
+  var SAVED_ADDRESS = " Yazdığınız adres bu ortamda girişte çalışır.";
+  // The server may have saved the settings. Saving the same settings twice does no harm.
+  // A fixed text, because the framework's own message may be English and may hold HTML.
+  var REFUSED = "Ayarlar kaydedilmedi. Oturumunuz kapanmış ya da yetkiniz değişmiş olabilir. Sayfayı yenileyin.";
+  var FAILED = "Ayarlar kaydedilemedi. Sayfayı yenileyin ve yeniden deneyin.";
+  var UNKNOWN = "Sunucudan yanıt alamadık. Ayarların kaydedilip kaydedilmediğini bilmiyoruz. “Ayarları kaydet” düğmesine yeniden basın.";
+
+  function serverMessage(data) {
+    try {
+      var list = JSON.parse(data._server_messages || "[]");
+      if (list.length) return JSON.parse(list[0]).message || "";
+    } catch (ignored) {}
+    return "";
+  }
+
+  // Both values are read once, only for this application.
+  function take(key) {
+    try {
+      var value = JSON.parse(sessionStorage.getItem(key) || "null");
+      sessionStorage.removeItem(key);
+      return value && value.client === clientId ? value : null;
+    } catch (ignored) {
+      return null;
+    }
+  }
+  function keep(key, value) {
+    try { sessionStorage.setItem(key, JSON.stringify(value)); } catch (ignored) {}
+  }
+
+  var notice = null;
+  var saved = take(MARK);
+  if (saved && Object.prototype.hasOwnProperty.call(SAVED, saved.environment)) {
+    notice = document.createElement("p");
+    notice.className = "ias-notice";
+    notice.tabIndex = -1;
+    notice.textContent = SAVED[saved.environment] + (saved.address ? SAVED_ADDRESS : "");
+    root.querySelector("h1").insertAdjacentElement("afterend", notice);
+    notice.focus();
+    if ("scrollRestoration" in history) {
+      window.addEventListener("load", function () { history.scrollRestoration = "auto"; });
+    }
+  }
+  // The typed values of a failed try come back. The page says that they are not saved.
+  var UNSAVED = "Aşağıdaki değişiklikler henüz kaydedilmedi. Kaydetmek için “Ayarları kaydet” düğmesine basın.";
+  var unsaved = null;
+  var draft = take(DRAFT);
+  if (draft) {
+    var known = Array.prototype.some.call(root.querySelectorAll("li.ias-code"), function (item) {
+      return item.textContent.trim() === draft.address.trim();
+    });
+    if (!known) address.value = draft.address;
+    form.querySelectorAll("input[name=environment]").forEach(function (choice) {
+      if (choice.value === draft.environment && !choice.disabled) choice.checked = true;
+    });
+    var moved = form.querySelector("input[name=environment]:checked");
+    if (address.value.trim() || (moved && !moved.defaultChecked)) {
+      unsaved = document.createElement("p");
+      unsaved.className = "ias-unsaved";
+      unsaved.textContent = UNSAVED;
+      form.insertBefore(unsaved, form.querySelector("fieldset"));
+    }
+  }
+
+  function fail(message, before, addressIsWrong) {
+    if (addressIsWrong) address.setAttribute("aria-invalid", "true");
+    var button = form.querySelector("button[type=submit]");
+    button.disabled = false;
+    status.textContent = "";
+    errorBox.textContent = message;
+    // Some messages ask for a reload. The typed address and the choice must not get lost then.
+    keep(DRAFT, { client: clientId, address: address.value, environment: form.elements.environment.value });
+    // The disabled button lost the focus. Give it back unless the person has moved on.
+    var active = document.activeElement;
+    if (!active || active === document.body) before.focus();
+  }
+
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    var button = form.querySelector("button[type=submit]");
+    var body = new URLSearchParams(new FormData(form));
+    // An empty address is not sent. The endpoint then keeps the saved addresses.
+    if (!(body.get("redirect_uri") || "").trim()) body.delete("redirect_uri");
+    errorBox.textContent = "";
+    address.removeAttribute("aria-invalid");
+    if (notice) notice.remove();
+    if (unsaved) unsaved.remove();
+    notice = unsaved = null;
+    take(DRAFT);
+    var before = form.contains(document.activeElement) ? document.activeElement : button;
+    status.textContent = SENDING;
+    button.disabled = true;
+    fetch(form.action, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Accept": "application/json", "X-Frappe-CSRF-Token": form.dataset.csrf },
+      body: body
+    }).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (data) {
+        // Only the expected answer is a success. A page from a gateway can also carry a 200.
+        var stored = response.ok && data && data.message;
+        if (stored && stored.client_id === clientId && stored.environment === body.get("environment")) {
+          // The page reads the application again on the server and shows the stored choice.
+          keep(MARK, { client: clientId, environment: stored.environment, address: body.has("redirect_uri") });
+          if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+          window.location.reload();
+          return;
+        }
+        var message = response.ok ? "" : serverMessage(data);
+        if ([400, 401, 403].indexOf(response.status) >= 0) message = REFUSED;
+        else if (!message && !response.ok && response.status < 500) message = FAILED;
+        fail(message || UNKNOWN, before, response.status === 417 && data.exc_type === "InvalidAddress");
+      });
+    }).catch(function () {
+      fail(UNKNOWN, before);
+    });
+  });
+})();
+</script>
+{% endblock %}

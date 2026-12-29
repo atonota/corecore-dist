@@ -1,0 +1,67 @@
+{
+ "doctype": "DocType",
+ "module": "Idpass Cloud",
+ "name": "Idpass Directory Connection",
+ "engine": "InnoDB",
+ "autoname": "field:directory_alias",
+ "field_order": [
+  "directory_alias",
+  "organization",
+  "verified",
+  "enabled",
+  "charge_approved_by",
+  "charge_approved_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "directory_alias",
+   "fieldtype": "Data",
+   "label": "Directory alias",
+   "reqd": 1,
+   "unique": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "organization",
+   "fieldtype": "Link",
+   "options": "Idpass Organization",
+   "label": "Organization",
+   "reqd": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "verified",
+   "fieldtype": "Check",
+   "label": "Verified",
+   "default": "0"
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "charge_approved_by",
+   "fieldtype": "Data",
+   "label": "Charge approved by (member)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "charge_approved_at",
+   "fieldtype": "Long Int",
+   "label": "Charge approved at (epoch ms)",
+   "read_only": 1,
+   "non_negative": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "create": 1,
+   "read": 1,
+   "write": 1
+  }
+ ]
+}
