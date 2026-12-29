@@ -1,0 +1,1 @@
+export{t as createShellModuleEnvironment,n as withModuleLocale}from"./shell-data-C-P5GrEW.js";

@@ -1,1 +1,0 @@
-import{f as e}from"./antd-x-DV4-_BDx.js";import{E as t}from"./app-initial-DVLoKBSq.js";import{t as n}from"./react-CCwuBFcQ.js";var r=n();function i({children:n}){let{x:i}=t();return(0,r.jsx)(e,{locale:i,children:n})}export{i as t};

@@ -1,1 +1,0 @@
-export{i as default}from"./people-pages-Cg_5EhtJ.js";
