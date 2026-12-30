@@ -1,0 +1,1 @@
+export{t as default}from"./CollectionRoute-169YW580.js";

@@ -1,0 +1,1 @@
+import{f as e}from"./antd-x-CT7OfDw5.js";import{O as t}from"./app-initial-DdEAHE-Z.js";import{t as n}from"./react-CCwuBFcQ.js";var r=n();function i({children:n}){let{x:i}=t();return(0,r.jsx)(e,{locale:i,children:n})}export{i as t};

@@ -1,0 +1,1 @@
+export{i as default}from"./people-pages-D3XTVqBz.js";

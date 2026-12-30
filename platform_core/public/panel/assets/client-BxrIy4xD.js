@@ -1,0 +1,1 @@
+export{t as createIdentityClient}from"./people-pages-D3XTVqBz.js";

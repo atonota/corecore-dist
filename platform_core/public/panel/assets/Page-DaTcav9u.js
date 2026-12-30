@@ -1,1 +1,0 @@
-export{i as default}from"./people-pages-DfE3reQR.js";
