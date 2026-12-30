@@ -1,1 +1,0 @@
-export{s as createApiSource,d as createDefinition,f as parsePage,c as toCollectionError}from"./record-views-amUL9Xov.js";

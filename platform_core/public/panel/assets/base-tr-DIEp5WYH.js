@@ -1,0 +1,1 @@
+export{t as base}from"./base-tr-CP0rcGNG.js";

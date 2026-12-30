@@ -1,1 +1,0 @@
-export{t as default}from"./CollectionRoute-o4US7BBG.js";

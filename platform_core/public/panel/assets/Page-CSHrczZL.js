@@ -1,1 +1,0 @@
-export{n as default}from"./people-pages-D8D2Lext.js";
